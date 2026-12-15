@@ -27,8 +27,8 @@ they should land. Each step is one pull request with CI green.
   repository activity; the run's failure email is the signal to look.
 - [x] Coverage in the job summary, including the viewer process the pty tests
   start. Floor at 75% (measured 80%); raise it in step 2.
-- [ ] Require the `ci` check on `main` and work through pull requests (set
-  after the first green run).
+- [x] `main` requires the `ci` check; work goes through pull requests. The rule
+  does not bind the repository admin, so an emergency push stays possible.
 
 Found while setting this up: PyMuPDF 2.x (October 2026 on) hard-depends on
 onnxruntime, numpy, and its layout and LLM packages. That is a 257 MB install
