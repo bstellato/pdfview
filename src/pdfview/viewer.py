@@ -83,6 +83,7 @@ class Viewer:
         self.inp = term.Input()
         self.force_draw = False
         self.quality = quality()
+        self.shown_title = None
 
     # --- layout and rendering --------------------------------------------
     def layout(self):
@@ -153,7 +154,14 @@ class Viewer:
         return statusline.Status(mode, os.path.basename(self.doc.path), text, self.page, self.doc.pages,
                                  self.zoom, self.fit_width, self.dark, statusline.is_dark(self.bg), self.url)
 
+    def title(self):
+        """Like `nvim README.md`: the program, the file without its folders, then the page."""
+        return f"pdfview {os.path.basename(self.doc.path)} \u00b7 {self.page}/{self.doc.pages}"
+
     def draw(self):
+        if self.title() != self.shown_title:
+            self.shown_title = self.title()
+            self.write(term.title(self.shown_title))
         lay = self.lay = self.layout()
         png = self.render(lay)
         out = [term.SYNC_BEGIN, term.DELETE_IMAGES, term.CLEAR]
@@ -434,7 +442,7 @@ class Viewer:
         signal.signal(signal.SIGWINCH, lambda *_: resized.__setitem__(0, True))
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGHUP, stop)
-        self.write(term.ENTER + term.MOUSE_ON)
+        self.write(term.TITLE_PUSH + term.ENTER + term.MOUSE_ON)
         keys_mode()
         try:
             self.write(term.QUERY_CELL + term.QUERY_COLORS)
@@ -471,7 +479,7 @@ class Viewer:
                     self.draw_status()
         finally:
             try:
-                self.write(term.MOUSE_OFF + term.DELETE_IMAGES + term.LEAVE)
+                self.write(term.MOUSE_OFF + term.DELETE_IMAGES + term.LEAVE + term.TITLE_POP)
             except OSError:
                 pass                                  # the terminal is gone (hangup)
             # TCSANOW: draining would block forever when nobody reads the terminal anymore.

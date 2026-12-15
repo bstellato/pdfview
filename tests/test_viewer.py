@@ -235,6 +235,7 @@ def test_sigterm_leaves_the_terminal_clean(view):
     assert view.exited() and view.code == 0
     out = view.buf[view.mark:]
     assert b"\x1b[?1049l" in out and b"\x1b[?1000l" in out and b"\x1b[?25h" in out
+    assert out.endswith(b"\x1b[23;2t")                         # the title from before is restored
 
 
 def test_lone_escape_cancels_typing_quickly(view):
@@ -298,3 +299,8 @@ def test_check_terminal_end_to_end(tmp_path):
         assert "date" in record and "TERM" in record
     finally:
         s.close()
+
+
+def test_title_follows_the_page(view):
+    assert b"\x1b[22;2t" in view.buf and "\x1b]2;pdfview sample.pdf \u00b7 1/5\x1b\\".encode() in view.buf
+    view.send("n").expect_output("\x1b]2;pdfview sample.pdf \u00b7 2/5\x1b\\".encode())

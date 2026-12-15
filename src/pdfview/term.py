@@ -28,6 +28,15 @@ _MOUSE = re.compile(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
 _PARTIAL = re.compile(r"\x1b(?:\[[<?0-9;]*|\][^\x07\x1b]*\x1b?)?$")
 
 
+TITLE_PUSH, TITLE_POP = b"\x1b[22;2t", b"\x1b[23;2t"     # save and restore the title, where supported
+
+
+def title(text):
+    """Set the terminal title (what Herdr shows above the pane)."""
+    clean = "".join(ch if ch.isprintable() else " " for ch in text)
+    return b"\x1b]2;" + clean.encode() + b"\x1b\\"
+
+
 def move(row, col):
     return b"\x1b[%d;%dH" % (row, col)
 
