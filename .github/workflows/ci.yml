@@ -27,7 +27,7 @@ jobs:
         python: ["3.11", "3.15"]    # oldest supported and newest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2    # this action publishes no moving major tag
         with:
           python-version: ${{ matrix.python }}
       # Pushes and pull requests test the locked versions. The weekly run takes
