@@ -59,6 +59,19 @@ paper palettes) and picks the palette from the pane's background.
 - `PDFVIEW_QUALITY=1` halves the render resolution when the link to the app is slow.
 - No text selection on the page itself; use `t`.
 
+## Checking a terminal
+
+```sh
+pdfview --check-terminal
+```
+
+This shows a few images (one step, uploaded then placed, 2, 5, and 12 MB), asks
+for a click, and tries the clipboard and a hyperlink. After each it asks whether
+it worked. The answers go to `~/.local/state/pdfview/terminal-check.json`. Run it
+after a Herdr update to see which limits have lifted.
+
+A password-protected file asks for its password at start.
+
 ## Development
 
 ```sh
@@ -69,9 +82,13 @@ uv run pytest --cov
 CI runs both on Linux and macOS for every pull request, and weekly against the
 newest dependencies.
 
-`tests/test_viewer.py` drives the real program through a pty and reads the
-escape sequences it writes, so it needs no terminal. `tests/pdfgen.py` writes
-the test PDFs by hand, so every link, rotation, and outline entry is known.
+The code is split so that most of it is tested without a terminal: `layout.py`
+(geometry), `term.py` (escape sequences and input parsing), `statusline.py`
+(the bottom line), `document.py` (PDFium), and `viewer.py` (state and keys, with
+output and pane size passed in). `tests/test_keys.py` drives the viewer as a
+state machine. `tests/test_viewer.py` runs the real program in a pty and reads
+the escape sequences it writes. `tests/pdfgen.py` writes the test PDFs by hand,
+so every link, rotation, and outline entry is known. CI fails under 90% coverage.
 
 The roadmap is in [PLAN.md](PLAN.md).
 

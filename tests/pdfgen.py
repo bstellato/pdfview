@@ -16,7 +16,8 @@ def build(pages, outline=(), named=None, width=600, height=800):
     pages: list of dicts with optional keys
         text:   [(x, y, size, string)]           baseline at y from the top
         boxes:  [(x0, y0, x1, y1)]               filled black rectangles
-        links:  [((x0, y0, x1, y1), target)]     target: ("page", n, y) | ("uri", url) | ("named", name)
+        links:  [((x0, y0, x1, y1), target)]     target: ("page", n, y) | ("uri", url)
+                                                         | ("named", name) | ("remote", file)
         rotate: 0, 90, 180, 270
     outline: [(level, title, page)] with levels starting at 1
     named:   {name: (page, y)} named destinations
@@ -56,6 +57,8 @@ def build(pages, outline=(), named=None, width=600, height=800):
                 action = f"/Dest {dest(target[1], target[2])}"
             elif target[0] == "named":
                 action = f"/Dest /{target[1]}"
+            elif target[0] == "remote":
+                action = f"/A << /S /GoToR /F ({_esc(target[1])}) /D [0 /Fit] >>"
             else:
                 action = f"/A << /S /URI /URI ({_esc(target[1])}) >>"
             annots.append(add(f"<< /Type /Annot /Subtype /Link /Rect {rect} /Border [0 0 0] {action} >>"))

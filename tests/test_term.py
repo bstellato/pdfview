@@ -1,0 +1,101 @@
+import base64
+import re
+
+import pytest
+
+from pdfview import term
+
+APC = re.compile(rb"\x1b_G([^;\x1b]*);([^\x1b]*)\x1b\\")
+
+
+def decode_image(data):
+    """(control keys of the first chunk, payload bytes, list of m flags)."""
+    chunks = APC.findall(data)
+    assert b"".join(b"\x1b_G" + c + b";" + p + b"\x1b\\" for c, p in chunks) == data    # nothing else in there
+    flags = [dict(kv.split(b"=") for kv in c.split(b","))[b"m"] for c, _ in chunks]
+    first = dict(kv.split(b"=") for kv in chunks[0][0].split(b","))
+    return first, base64.b64decode(b"".join(p for _, p in chunks)), flags
+
+
+@pytest.mark.parametrize("size", [1, 100, 3071, 3072, 3073, 50_000])
+def test_image_chunks_decode_back_to_the_png(size):
+    png = bytes(range(256)) * (size // 256) + bytes(range(size % 256))
+    first, payload, flags = decode_image(term.image(png, 60, 40))
+    assert payload == png
+    assert flags == [b"1"] * (len(flags) - 1) + [b"0"]                # only the last chunk ends the image
+    assert all(len(p) <= term.CHUNK for _, p in APC.findall(term.image(png, 60, 40)))
+    assert first[b"c"] == b"60" and first[b"r"] == b"40"
+
+
+def test_image_uses_only_the_one_step_form():
+    """The Herdr contract: transmit and display together, PNG, cursor kept, no replies."""
+    first, _, _ = decode_image(term.image(b"x" * 10_000, 3, 2))
+    assert first[b"a"] == b"T" and first[b"f"] == b"100" and first[b"C"] == b"1" and first[b"q"] == b"2"
+    assert b"i" not in first                                          # no id: nothing to place later
+    later = [c for c, _ in APC.findall(term.image(b"x" * 10_000, 3, 2))][1:]
+    assert all(c.startswith(b"m=") and b"a=" not in c for c in later)
+
+
+def test_move_clipboard_hyperlink():
+    assert term.move(3, 7) == b"\x1b[3;7H"
+    assert term.clipboard("https://example.org/x") == b"\x1b]52;c;aHR0cHM6Ly9leGFtcGxlLm9yZy94\x07"
+    assert term.hyperlink("https://a.b", "text") == "\x1b]8;;https://a.b\x1b\\text\x1b]8;;\x1b\\"
+
+
+def test_parse_mouse():
+    assert term.parse_mouse("\x1b[<0;43;15M") == term.Mouse(0, 43, 15, True)
+    assert term.parse_mouse("\x1b[<0;43;15m") == term.Mouse(0, 43, 15, False)
+    assert term.parse_mouse("\x1b[<65;1;1M").button == 65
+    assert term.parse_mouse("a") is None and term.parse_mouse("\x1b[A") is None
+
+
+def feed(*reads):
+    inp, keys, events = term.Input(), [], []
+    for data in reads:
+        k, e = inp.feed(data)
+        keys += k
+        events += e
+    return inp, keys, events
+
+
+def test_keys_are_tokenized():
+    _, keys, events = feed("ab\x1b[A\x1b[6~\r\x1b[<0;4;5M:")
+    assert keys == ["a", "b", "\x1b[A", "\x1b[6~", "\r", "\x1b[<0;4;5M", ":"] and events == []
+
+
+def test_replies_become_events_and_are_not_keys():
+    _, keys, events = feed("\x1b[6;18;9t\x1b]11;rgb:1717/1919/1d1d\x1b\\\x1b]10;rgb:d2d2/d4d4/d9d9\x07\x1b[?997;1n")
+    assert keys == []
+    assert events == [("cell", (18, 9)), ("bg", (0x17, 0x19, 0x1d)), ("fg", (0xd2, 0xd4, 0xd9)), ("theme", None)]
+
+
+def test_replies_mixed_with_keys_in_one_read():
+    _, keys, events = feed("n\x1b[6;20;10tp\x1b]11;rgb:ffff/ffff/ffff\x1b\\q")
+    assert keys == ["n", "p", "q"]
+    assert events == [("cell", (20, 10)), ("bg", (255, 255, 255))]
+
+
+@pytest.mark.parametrize("whole", ["\x1b[6;20;10t", "\x1b]11;rgb:1717/1919/1d1d\x1b\\", "\x1b[<0;43;15M", "\x1b[6~"])
+def test_a_sequence_split_across_reads_is_put_back_together(whole):
+    for cut in range(1, len(whole)):
+        inp, keys, events = feed("a" + whole[:cut], whole[cut:] + "b")
+        assert not inp.pending
+        assert keys in (["a", "b"], ["a", whole, "b"]), (cut, keys)
+        assert len(events) + (whole in keys) == 1, (cut, events)
+
+
+def test_a_lone_escape_is_held_then_flushed_as_a_key():
+    inp = term.Input()
+    assert inp.feed("\x1b") == ([], []) and inp.pending == "\x1b"
+    assert inp.flush() == ["\x1b"] and inp.pending == ""
+    assert inp.flush() == []
+
+
+def test_escape_followed_by_a_key_is_not_held():
+    inp, keys, _ = feed("\x1bq")
+    assert keys == ["\x1b", "q"] and not inp.pending
+
+
+def test_short_color_values():
+    _, _, events = feed("\x1b]11;rgb:f/8/0\x07")
+    assert events == [("bg", (255, 136, 0))]

@@ -1,0 +1,440 @@
+"""The viewer as a state machine: keys in, state and written bytes out. No terminal."""
+import pdfgen
+import pytest
+
+from pdfview import term, viewer
+from pdfview.document import Document
+from pdfview.viewer import Viewer
+
+
+class Fake:
+    def __init__(self, doc, size=(120, 41), **kw):
+        self.out = []
+        self.v = Viewer(doc, write=self.out.append, term_size=lambda: self.size, **kw)
+        self.size = size
+        self.pages = []                               # what the pager was asked to show
+        self.v.show_text = self.pages.append
+
+    def keys(self, *keys):
+        result = None
+        for k in keys:
+            result = self.v.handle([k])
+            if result == "quit":
+                break
+        return result
+
+    def written(self):
+        return b"".join(self.out)
+
+
+@pytest.fixture
+def f(sample):
+    fake = Fake(Document(sample))
+    fake.v.draw()
+    fake.out.clear()
+    return fake
+
+
+def click(col, row):
+    return [f"\x1b[<0;{col};{row}M", f"\x1b[<0;{col};{row}m"]
+
+
+# --- paging -------------------------------------------------------------------
+def test_start_page_is_clamped(sample):
+    assert Fake(Document(sample), page=99).v.page == 5 and Fake(Document(sample), page=-3).v.page == 1
+
+
+@pytest.mark.parametrize("key", ["n", " ", "\x1b[C", "\x1b[6~"])
+def test_next_page_keys(f, key):
+    assert f.keys(key) == "draw" and f.v.page == 2
+
+
+@pytest.mark.parametrize("key", ["p", "\x1b[D", "\x1b[5~", "\x7f"])
+def test_previous_page_keys(f, key):
+    f.keys("n", "n")
+    assert f.keys(key) == "draw" and f.v.page == 2
+
+
+def test_paging_stops_at_the_ends(f):
+    assert f.keys("p") == "status" and f.v.page == 1
+    f.keys("G")
+    assert f.keys("n") == "status" and f.v.page == 5
+
+
+def test_counts(f):
+    assert f.keys("3") == "status" and f.v.count == "3" and f.v.status().text == "3"
+    assert f.keys("g") == "draw" and f.v.page == 3 and f.v.count == ""
+    f.keys("1", "2", "\r")
+    assert f.v.page == 5                              # clamped
+    f.keys("4", "n")                                  # a count before another key is dropped
+    assert f.v.page == 5 and f.v.count == ""
+    f.keys("0")
+    assert f.v.count == ""                            # a leading 0 is the reset-zoom key
+
+
+def test_first_and_last(f):
+    f.keys("G")
+    assert f.v.page == 5
+    f.keys("g")
+    assert f.v.page == 1
+
+
+# --- zoom and pan ---------------------------------------------------------------
+def test_zoom_keys_and_limits(f):
+    f.keys("+")
+    assert f.v.zoom == pytest.approx(1.25)
+    f.keys("-", "o")
+    assert f.v.zoom == pytest.approx(0.8)
+    f.keys(*["i"] * 30)
+    assert f.v.zoom == 8.0
+    f.keys(*["o"] * 60)
+    assert f.v.zoom == 0.25
+    f.keys("0")
+    assert (f.v.zoom, f.v.ox, f.v.oy) == (1.0, 0.0, 0.0)
+
+
+def test_pan_moves_only_when_zoomed_and_is_clamped(f):
+    f.keys("l", "h")
+    assert (f.v.ox, f.v.oy) == (0.0, 0.0)             # page fits: nothing to pan
+    f.keys("i", "i", "i", "i", "i", "i", "i")          # 4.77x: wider than the pane
+    f.keys("l")
+    assert f.v.ox > 0
+    f.keys(*["l"] * 50)
+    assert f.v.ox == pytest.approx(f.v.layout().max_ox)
+    f.keys(*["h"] * 50)
+    assert f.v.ox == 0.0
+
+
+def test_j_and_k_scroll_then_turn_the_page(f):
+    f.keys("w")                                       # fit width: the page is twice the pane height
+    assert f.v.fit_width and f.v.layout().max_oy == pytest.approx(0.5)
+    f.keys("j")
+    assert f.v.page == 1 and f.v.oy == pytest.approx(0.25)
+    f.keys("j")
+    assert f.v.page == 1 and f.v.oy == pytest.approx(0.5)
+    f.keys("j")
+    assert f.v.page == 2 and f.v.oy == 0.0            # at the bottom edge: next page, at its top
+    f.keys("k")
+    assert f.v.page == 1 and f.v.oy == pytest.approx(0.5)    # back to the bottom of the page before
+    f.keys("\x1b[A")
+    assert f.v.oy == pytest.approx(0.25)
+
+
+def test_wheel_is_j_and_k(f):
+    f.keys("\x1b[<65;10;10M")
+    assert f.v.page == 2
+    f.keys("\x1b[<64;10;10M")
+    assert f.v.page == 1
+
+
+def test_dark_toggle_changes_the_render_colors(f):
+    assert f.keys("d") == "draw" and f.v.dark and f.v.status().dark_page
+    f.v.draw()
+    assert f.v.page_colors() == viewer.GRAPHITE
+    f.v.handle([], [("bg", (255, 255, 255)), ("fg", (0, 0, 0))])
+    assert f.v.page_colors() == viewer.GRAPHITE       # light pane: still a dark page, in graphite
+    f.keys("d")
+    assert not f.v.dark
+
+
+# --- links and history ---------------------------------------------------------
+def test_click_internal_link_records_a_jump(f):
+    assert f.keys(*click(43, 15)) == "draw"
+    assert f.v.page == 4 and f.v.back == [(1, 0.0)] and "Ctrl-o" in f.v.msg
+
+
+def test_click_needs_press_and_release_and_the_left_button(f):
+    f.keys("\x1b[<0;43;15M")
+    assert f.v.page == 1                              # press alone does nothing
+    f.keys("\x1b[<2;43;15m")
+    assert f.v.page == 1                              # right button
+    f.keys("\x1b[<0;43;15m")
+    assert f.v.page == 4
+
+
+def test_click_beside_a_link_within_half_a_cell(f):
+    f.keys(*click(37, 15))                            # the link starts at x 72 = col 38.2; col 37 is just left
+    assert f.v.page == 4
+    f.keys("\x0f", *click(34, 15))
+    assert f.v.page == 1
+
+
+def test_click_outside_the_page_or_before_a_draw(sample, f):
+    f.keys(*click(5, 5), *click(118, 40))
+    assert f.v.page == 1
+    fresh = Fake(Document(sample))
+    fresh.keys(*click(43, 15))                        # never drawn: no layout to map the click
+    assert fresh.v.page == 1
+
+
+def test_link_target_position_is_used_when_the_page_scrolls(f):
+    f.keys("w")
+    f.v.draw()                                        # fit width: 5 pt per column, 10 pt per row
+    f.keys(*click(25, 30))                            # the link at y 288..304 is on row 30
+    assert f.v.page == 4 and f.v.oy == pytest.approx(0.5)     # the link points to mid-page
+
+
+def test_external_link_copies_and_shows_the_url(f):
+    f.keys(*click(43, 25))
+    assert f.v.page == 1 and f.v.url == "https://example.org/x" and f.v.msg == "copied https://example.org/x"
+    assert term.clipboard("https://example.org/x") in f.written()
+    f.keys("l")
+    assert f.v.url == "" and f.v.msg == ""            # the next key clears the message
+
+
+def test_history_back_and_forward(f):
+    f.keys("3", "g", "G", ":", "2", "\r")
+    assert f.v.page == 2 and f.v.back == [(1, 0.0), (3, 0.0), (5, 0.0)]
+    f.keys("\x0f", "\x0f")
+    assert f.v.page == 3 and f.v.forward == [(2, 0.0), (5, 0.0)]
+    f.keys("\t")
+    assert f.v.page == 5
+    f.keys("1", "g")                                  # a new jump drops the forward list
+    assert f.v.forward == []
+    f.keys("\x0f", "\x0f", "\x0f", "\x0f", "\x0f")
+    assert f.v.page == 1 and f.v.msg == "no more jumps"
+    assert f.keys("n") == "draw" and f.v.back == []   # plain paging is not a jump
+
+
+def test_jump_to_the_same_place_is_not_recorded(f):
+    f.keys("1", "g", "g")
+    assert f.v.back == []
+
+
+# --- hints --------------------------------------------------------------------
+def test_hints_follow_a_label(f):
+    assert f.keys("f") == "draw" and f.v.hints == "" and f.v.status().mode == "LINK"
+    assert f.keys("s") == "draw" and f.v.hints is None and f.v.page == 2      # second link: the named one
+    assert f.v.oy == 0.0
+
+
+def test_hints_cancel_unknown_and_no_links(f):
+    f.keys("f", "\x1b")
+    assert f.v.hints is None and f.v.page == 1
+    f.keys("f", "f")
+    assert f.v.hints is None
+    f.keys("f", "z")
+    assert f.v.hints is None and f.v.msg == "no link z"
+    f.keys("f", "7")
+    assert f.v.hints == ""                            # not a letter: ignored
+    f.keys("\x1b", "n", "f")
+    assert f.v.hints is None and f.v.msg == "no links on this page"
+
+
+def test_hints_with_two_letter_labels(tmp_path):
+    links = [((20 + 14 * (k % 40), 100 + 30 * (k // 40), 30 + 14 * (k % 40), 110 + 30 * (k // 40)),
+              ("page", 2 + k % 3, 0)) for k in range(30)]
+    path = tmp_path / "many.pdf"
+    path.write_bytes(pdfgen.build([dict(links=links), {}, {}, {}]))
+    fake = Fake(Document(str(path)))
+    fake.v.draw()
+    fake.keys("f", "a")
+    assert fake.v.hints == "a" and fake.v.status().text.startswith("type a label: a")
+    fake.keys("\x7f")
+    assert fake.v.hints == ""
+    fake.keys("a", "d")                               # "ad" is the third label
+    assert fake.v.hints is None and fake.v.page == 4
+    fake.keys("\x0f", "f", "a", "0")
+    assert fake.v.hints == "a"
+    fake.keys("1")
+    assert fake.v.hints == "a"                        # digits are not labels
+
+
+def test_mouse_is_ignored_while_hints_show(f):
+    f.keys("f", *click(43, 15))
+    assert f.v.page == 1 and f.v.hints == ""
+
+
+# --- command line and search ----------------------------------------------------
+def test_command_line_editing(f):
+    assert f.keys(":") == "status" and f.v.status().mode == "COMMAND"
+    f.keys("1", "2", "\x7f")
+    assert f.v.input == [":", "1"] and f.v.status().text.startswith(":1")
+    f.keys("\x7f", "\x7f")
+    assert f.v.input is None                          # backspace on empty input leaves it
+    f.keys(":", "3", "\x1b")
+    assert f.v.input is None and f.v.page == 1
+    f.keys(":", "\x1b[A", "\t")                       # non-printable keys are ignored while typing
+    assert f.v.input == [":", ""]
+
+
+@pytest.mark.parametrize("cmd", viewer.QUIT_COMMANDS)
+def test_quit_commands(f, cmd):
+    assert f.keys(":", *cmd, "\r") == "quit"
+
+
+@pytest.mark.parametrize("key", ["q", "\x03"])
+def test_quit_keys(f, key):
+    assert f.keys(key) == "quit"
+
+
+def test_commands(f):
+    f.keys(":", "4", "\r")
+    assert f.v.page == 4 and f.v.back == [(1, 0.0)]
+    f.keys(":", *"150%", "\r")
+    assert f.v.zoom == 1.5
+    f.keys(":", *"9999%", "\r")
+    assert f.v.zoom == 8.0
+    f.keys(":", *"bogus", "\r")
+    assert f.v.msg == "E492: Not a command: bogus"
+    f.keys(":", " ", "\r")
+    assert f.v.msg == ""                              # empty command: nothing
+
+
+def test_help_and_text_open_the_pager(f):
+    assert f.keys("?") == "draw" and "next page" in f.pages[-1]
+    assert term.MOUSE_OFF in f.written() and f.written().endswith(term.HIDE_CURSOR + term.MOUSE_ON)
+    f.keys(":", *"help", "\r")
+    assert len(f.pages) == 2
+    f.keys("t")
+    assert "Page 1 heading" in f.pages[-1]
+
+
+def test_search(f):
+    assert f.keys("/") == "status" and f.v.status().mode == "SEARCH"
+    assert f.keys(*"needle", "\r") == "draw"
+    assert f.v.page == 4 and f.v.query == "needle" and "page 4" in f.v.msg
+    f.keys("N")
+    assert f.v.page == 4                              # the only page with a match: wraps to itself
+    f.keys("g", "/", "\r")
+    assert f.v.page == 4                              # empty search repeats the last one
+    f.keys(":", *"noh", "\r")
+    assert f.v.query == ""
+    f.keys("/", *"absent", "\r")
+    assert "not found" in f.v.msg and f.v.query == ""
+    f.keys("N")
+    assert f.v.page == 4                              # nothing to search for
+
+
+def test_search_highlight_is_part_of_the_drawn_image(f):
+    f.keys("4", "g")
+    f.v.draw()
+    plain = f.v.render(f.v.layout())
+    f.keys("/", *"needle", "\r")
+    assert f.v.render(f.v.layout()) != plain
+
+
+# --- drawing and terminal replies -----------------------------------------------
+def test_draw_writes_one_frame(f):
+    f.v.draw()
+    out = f.written()
+    assert out.startswith(term.SYNC_BEGIN + term.DELETE_IMAGES + term.CLEAR + term.move(1, 31))
+    assert out.endswith(b"\x1b[m" + term.SYNC_END)
+    assert out.count(b"\x1b_Ga=T,") == 1 and term.move(41, 1) in out
+
+
+def test_typing_redraws_only_the_status_line(f):
+    f.keys(":")
+    f.out.clear()
+    f.v.draw_status()
+    assert f.written().startswith(term.move(41, 1)) and b"\x1b_G" not in f.written()
+
+
+def test_replies_update_cell_size_and_colors(f):
+    assert f.v.handle([], [("cell", (18, 9))]) == "draw" and f.v.cell == (18, 9)
+    assert f.v.handle([], [("cell", (18, 9))]) is None                # unchanged: no redraw
+    assert f.v.handle([], [("cell", (0, 0))]) == "draw" and f.v.cell == (20, 10)      # zeros: fall back
+    assert f.v.handle([], [("bg", (255, 255, 255))]) == "draw"
+    assert not f.v.status().dark_pane
+    f.out.clear()
+    assert f.v.handle([], [("theme", None)]) is None
+    assert f.written() == term.QUERY_COLORS                           # asks for the new colors
+
+
+def test_cache_reuses_and_is_bounded(f, monkeypatch):
+    calls = []
+    real = f.v.doc.render
+    monkeypatch.setattr(f.v.doc, "render", lambda *a, **k: calls.append(a) or real(*a, **k))
+    f.v.draw()
+    f.v.draw()
+    assert calls == []                                # drawn in the fixture: cached
+    for _ in range(4):
+        f.keys("i")
+        f.v.draw()
+    for _ in range(4):
+        f.keys("G", "i")
+        f.v.draw()
+        f.keys("g", "o", "o")
+        f.v.draw()
+    assert len(f.v.cache) <= viewer.CACHE_SIZE
+
+
+def test_oversized_page_is_rendered_coarser(f, monkeypatch):
+    monkeypatch.setattr(viewer, "MAX_PNG", 9_000)
+    f.v.cache.clear()
+    scales = []
+    real = f.v.doc.render
+    monkeypatch.setattr(f.v.doc, "render", lambda n, scale, *a: scales.append(scale) or real(n, scale, *a))
+    png = f.v.render(f.v.layout())
+    assert len(scales) > 1 and scales == sorted(scales, reverse=True)
+    assert len(png) <= 9_000 or scales[-1] < 0.4 * scales[0] / 0.7
+
+
+def test_unrenderable_page_shows_a_message(f, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("bad page")
+    monkeypatch.setattr(f.v.doc, "render", boom)
+    f.v.cache.clear()
+    f.v.draw()
+    assert b"could not render this page" in f.written() and b"\x1b_Ga=T" not in f.written()
+
+
+def test_pixel_cap_limits_the_render_scale(f, monkeypatch):
+    monkeypatch.setattr(viewer, "MAX_PIXELS", 120_000)
+    f.v.cache.clear()
+    scales = []
+    real = f.v.doc.render
+    monkeypatch.setattr(f.v.doc, "render", lambda n, scale, *a: scales.append(scale) or real(n, scale, *a))
+    f.v.render(f.v.layout())
+    assert scales[0] == pytest.approx(0.5)            # 600x800 shown: 120k pixels is half scale
+
+
+def test_quality_from_the_environment(monkeypatch):
+    monkeypatch.setenv("PDFVIEW_QUALITY", "1.5")
+    assert viewer.quality() == 1.5
+    monkeypatch.setenv("PDFVIEW_QUALITY", "junk")
+    assert viewer.quality() == 2.0
+    monkeypatch.setenv("PDFVIEW_QUALITY", "0")
+    assert viewer.quality() == 0.25
+
+
+# --- idle work ------------------------------------------------------------------
+def test_preload_renders_neighbors_one_per_tick(f):
+    f.keys("3", "g")
+    f.v.draw()
+    before = len(f.v.cache)
+    assert f.v.preload() is True and len(f.v.cache) == before + 1     # page 4
+    assert f.v.preload() is True and len(f.v.cache) == before + 2     # page 2
+    assert f.v.preload() is False
+    assert f.v.page == 3 and f.v.oy == 0.0                            # view untouched
+
+
+def test_preload_skips_while_hints_show(f):
+    f.keys("f")
+    assert f.v.preload() is False
+
+
+def test_idle_reloads_a_changed_file(tmp_path, sample):
+    import os
+    import shutil
+    import time
+    path = tmp_path / "live.pdf"
+    shutil.copy(sample, path)
+    fake = Fake(Document(str(path)), page=5)
+    fake.v.draw()
+    assert fake.v.idle() is False
+    path.write_bytes(pdfgen.build([dict(text=[(72, 100, 20, "v2")]), {}]))
+    os.utime(path, (time.time() + 5, time.time() + 5))
+    assert fake.v.idle() is True
+    assert fake.v.doc.pages == 2 and fake.v.page == 2 and fake.v.msg == "reloaded" and fake.v.cache == {}
+    path.write_bytes(b"half written")
+    os.utime(path, (time.time() + 9, time.time() + 9))
+    assert fake.v.idle() is False                     # unreadable for now: keep the open document
+    assert fake.v.doc.pages == 2 and fake.keys("p") == "draw" and fake.v.page == 1
+    fake.v.draw()                                     # and it still renders
+    assert b"\x1b_Ga=T" in fake.written()
+
+
+def test_reload_key(f):
+    f.v.cache["x"] = b""
+    assert f.keys("r") == "status" and f.v.msg == "reloaded" and "x" not in f.v.cache

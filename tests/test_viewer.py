@@ -6,6 +6,7 @@ import re
 import select
 import signal
 import struct
+import subprocess
 import sys
 import termios
 import time
@@ -17,11 +18,14 @@ ROWS, COLS = 41, 120       # 40 rows of page at 20 px, 10 px cells: a 600x800 pa
 
 
 class Session:
-    def __init__(self, path, *args):
-        self.pid, self.fd = pty.fork()
-        if self.pid == 0:
-            os.execv(sys.executable, [sys.executable, "-m", "pdfview.viewer", path, *args])
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    def __init__(self, *args, env=None):
+        self.fd, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+        proc = subprocess.Popen([sys.executable, "-m", "pdfview.cli", *args], stdin=slave, stdout=slave,
+                                stderr=slave, env={**os.environ, **(env or {})}, start_new_session=True)
+        os.close(slave)
+        self.pid = proc.pid
+        proc.returncode = 0                    # we reap the child ourselves; keep Popen quiet about it
         self.buf = b""
         self.mark = 0
 
@@ -74,10 +78,25 @@ class Session:
         end = time.time() + timeout
         while time.time() < end:
             self.pump()
-            if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
-                self.pid = None
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid == self.pid:
+                self.pid, self.code = None, os.waitstatus_to_exitcode(status)
                 return True
         return False
+
+    def resize(self, rows, cols):
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        os.kill(self.pid, signal.SIGWINCH)
+        return self
+
+    def expect_raw(self, *chunks, timeout=TIMEOUT):
+        """Wait until everything written so far contains every chunk (for screens without our status line)."""
+        end = time.time() + timeout
+        while True:
+            self.pump()
+            if all(c in self.buf for c in chunks):
+                return self
+            assert time.time() < end, f"wanted {chunks} in the output; last bytes: {self.buf[-300:]!r}"
 
     def close(self):
         if self.pid is None:
@@ -86,9 +105,9 @@ class Session:
             os.kill(self.pid, signal.SIGTERM)          # lets coverage save its data
             end = time.time() + 3
             while time.time() < end:
+                self.pump(0.02)                        # keep reading, or its last writes block
                 if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
                     return
-                time.sleep(0.02)
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
         except (ProcessLookupError, ChildProcessError):
@@ -174,5 +193,107 @@ def test_missing_file_exits_cleanly(tmp_path):
     try:
         assert s.exited()
         assert b"pdfview:" in s.buf and b"Traceback" not in s.buf
+    finally:
+        s.close()
+
+
+# --- what only the whole program shows ---------------------------------------------
+def test_resize_redraws_at_the_new_size(view):
+    view.mark = len(view.buf)
+    view.resize(21, 60)                       # 20 rows of page: the 3:4 page becomes 30x20 cells
+    view.expect_output(b"\x1b_Ga=T,f=100,c=30,r=20,C=1,q=2,m=")
+    view.send("n").expect_output(b"\x1b[21;1H")     # the status line moved to the new last row
+
+
+def test_reload_when_the_file_changes(tmp_path, sample):
+    import shutil
+
+    import pdfgen
+    path = tmp_path / "live.pdf"
+    shutil.copy(sample, path)
+    s = Session(str(path), "3")
+    try:
+        s.expect(" 3:5 ")
+        path.write_bytes(pdfgen.build([dict(text=[(72, 100, 20, "second version")]), {}]))
+        os.utime(path, (time.time() + 5, time.time() + 5))
+        s.expect("reloaded", " 2:2 ", timeout=15)
+    finally:
+        s.close()
+
+
+def test_text_pager_and_back(view):
+    view.send("t").expect_raw(b"Page 1 heading", b"see page four")
+    assert b"\x1b[?1006l" in view.buf[view.mark:]                 # mouse reporting off while less runs
+    view.send("q").expect_output(b"\x1b[?1000h", b"\x1b_Ga=T,f=100")   # back: mouse on, page redrawn
+    view.send("n").expect(" 2:5 ")                                # and keys work again
+
+
+def test_sigterm_leaves_the_terminal_clean(view):
+    view.mark = len(view.buf)
+    os.kill(view.pid, signal.SIGTERM)
+    assert view.exited() and view.code == 0
+    out = view.buf[view.mark:]
+    assert b"\x1b[?1049l" in out and b"\x1b[?1000l" in out and b"\x1b[?25h" in out
+
+
+def test_lone_escape_cancels_typing_quickly(view):
+    view.send(":12").expect(" COMMAND ")
+    start = time.time()
+    view.send("\x1b").expect(" NORMAL ")
+    assert time.time() - start < 1.0          # not held until the next idle tick
+
+
+def test_password_prompt(encrypted):
+    s = Session(encrypted)
+    try:
+        s.expect_raw(b"Password for")
+        s.send("wrong\n").expect_raw(b"Password for " + encrypted.encode() + b": \r\nPassword for")
+        s.send("secret\n").expect(" NORMAL ", " 1:2 ")
+    finally:
+        s.close()
+
+
+def test_wrong_password_three_times(encrypted):
+    s = Session(encrypted)
+    try:
+        for _ in range(3):
+            s.expect_raw(b"Password for")
+            s.buf = b""
+            s.send("nope\n")
+        assert s.exited() and s.code == 1
+        assert b"wrong password" in s.buf
+    finally:
+        s.close()
+
+
+def test_start_page_argument(sample):
+    s = Session(sample, "4")
+    try:
+        s.expect(" 4:5 ")
+    finally:
+        s.close()
+
+
+def test_check_terminal_end_to_end(tmp_path):
+    import json
+    s = Session("--check-terminal", env={"XDG_STATE_HOME": str(tmp_path)})
+    try:
+        at, skipped = 0, False                 # scan only what is new: the images are 19 MB
+        end = time.time() + 60
+        while time.time() < end and b"saved to" not in s.buf[at:]:
+            s.pump(0.05)
+            question = s.buf.find(b"[y/n] ", at)
+            if question >= 0:
+                os.write(s.fd, b"y")
+                at = question + 6
+            elif not skipped and s.buf.find(b"Press any key to skip", at) >= 0:
+                os.write(s.fd, b"x")
+                skipped = True
+        assert s.exited() and s.code == 0
+        record = json.loads((tmp_path / "pdfview" / "terminal-check.json").read_text())
+        r = record["results"]
+        assert r["one_step_png"] is True and r["hyperlink"] is True and r["mouse_click"] is False
+        assert r["graphics_query_answered"] is False and r["pixel_size_in_winsize"] == [0, 0]
+        assert "date" in record and "TERM" in record
     finally:
         s.close()

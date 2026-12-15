@@ -5,8 +5,6 @@ with the app on another machine), and nothing depends on the terminal answering
 a graphics capability query. The bottom line follows the nvim lualine theme
 (Herdr graphite / paper palettes, picked from the pane's background).
 
-Usage: pdfview FILE.pdf [PAGE]
-
   n space right PgDn   next page          p left PgUp   previous page
   <count> g / Enter    go to page         g / G         first / last page
   + i                  zoom in            - o           zoom out
@@ -18,7 +16,7 @@ Usage: pdfview FILE.pdf [PAGE]
   d                    dark page on / off (recolor paper and ink to the pane)
   t                    page text in less (select and copy there)
   r                    reload (also automatic when the file changes)
-  :                    command line: :12 page, :150% zoom, :q quit, :help
+  :                    command line: :12 page, :150% zoom, :noh, :q quit, :help
   q                    quit
 
 A link that leaves the document is copied to the clipboard and shown on the
@@ -26,48 +24,32 @@ bottom line, where the terminal can open it.
 
 Environment: PDFVIEW_QUALITY (render scale, default 2).
 """
-import base64
 import os
 import re
 import select
 import shutil
 import signal
 import subprocess
-import sys
 import termios
 import tty
 
-from .document import Document, hint_labels
+from . import layout, statusline, term
+from .document import hint_labels
 
 MAX_PNG = 2_500_000   # Herdr drops images somewhere between 3 and 8 MB
 MAX_PIXELS = 6_000_000
-QUALITY = float(os.environ.get("PDFVIEW_QUALITY", "2"))   # render scale over the reported cell pixels
-
-# The Herdr palettes, as in the dotfiles' nvim/lua/plugins/ui.lua (base16 names).
-PALETTES = {
-    "dark": dict(base00="17191d", base01="202329", base03="818793", base04="a3a7b0", base05="d2d4d9",
-                 base08="dc8c95", base0A="d8be87", base0B="a6bd91", base0D="96b2d7", base0E="b5a2ce"),
-    "light": dict(base00="ffffff", base01="f3f4f6", base03="7b7e87", base04="5f6068", base05="25272c",
-                  base08="c62a2a", base0A="8f5d00", base0B="1a7f37", base0D="1f62d0", base0E="7a45c8"),
-}
-MODES = {"NORMAL": "base0D", "COMMAND": "base0A", "SEARCH": "base0E", "LINK": "base0B"}
-REPLIES = re.compile(r"\x1b\[6;(\d+);(\d+)t"                       # cell size
-                     r"|\x1b\]1([01]);rgb:([0-9a-f]+)/([0-9a-f]+)/([0-9a-f]+)(?:\x1b\\|\x07)"  # fg / bg
-                     r"|\x1b\[\?997;([12])n")                      # color scheme changed
-KEYS = re.compile(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[0-9;]*[A-Za-z~]|.", re.S)
-MOUSE = re.compile(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
-QUERY_COLORS = b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\"
-MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h\x1b[?1006h", b"\x1b[?1006l\x1b[?1000l"
+ZOOM_STEP = 1.25
+CACHE_SIZE = 12
+QUIT_COMMANDS = ("q", "q!", "qa", "wq", "x")
+_DARK = statusline.PALETTES["dark"]
+GRAPHITE = (statusline.rgb(_DARK["base00"]), statusline.rgb(_DARK["base05"]))
 
 
-def rgb(hexstr):
-    return tuple(int(hexstr[i:i + 2], 16) for i in (0, 2, 4))
-
-
-def sgr(fg, bg, bold=False):
-    r, g, b = rgb(fg)
-    br, bg_, bb = rgb(bg)
-    return f"\x1b[0;{'1;' if bold else ''}38;2;{r};{g};{b};48;2;{br};{bg_};{bb}m"
+def quality():
+    try:
+        return max(0.25, float(os.environ.get("PDFVIEW_QUALITY", "2")))
+    except ValueError:
+        return 2.0
 
 
 def keys_mode():
@@ -80,70 +62,58 @@ def keys_mode():
 
 
 class Viewer:
-    def __init__(self, path, page=1):
-        self.doc = Document(path)
-        self.page = max(1, min(page, self.doc.pages))
+    """State and key handling. `write` and `term_size` are injected so tests need no terminal."""
+
+    def __init__(self, doc, page=1, write=None, term_size=None):
+        self.doc = doc
+        self.write = write or (lambda data: os.write(1, data))
+        self.term_size = term_size or (lambda: tuple(shutil.get_terminal_size()))
+        self.page = max(1, min(page, doc.pages))
         self.zoom, self.fit_width = 1.0, False
         self.ox = self.oy = 0.0          # pan, in fractions of the zoomed page
-        self.cell = (20, 10)             # cell height, width in pixels
-        self.bg, self.fg = rgb(PALETTES["dark"]["base00"]), rgb(PALETTES["dark"]["base05"])
+        self.cell = (20, 10)             # cell height, width in pixels, until the terminal answers
+        self.bg, self.fg = GRAPHITE
         self.dark = False                # recolor the page (toggle with `d`)
         self.count, self.msg, self.url, self.query = "", "", "", ""
         self.input = None                # [":" or "/", text] while typing on the bottom line
         self.hints = None                # typed label prefix while link labels are shown
         self.back, self.forward = [], []  # jump history: (page, oy)
-        self.box = None                  # where the page sits on screen, for mouse clicks
+        self.lay = None                  # layout of the last draw, for mouse clicks
         self.cache = {}
-
-    # --- colors -----------------------------------------------------------
-    def pane_is_dark(self):
-        return sum(self.bg) < 384
-
-    def page_colors(self):
-        """(paper, ink) for a dark page: the pane's colors, or graphite in a light pane."""
-        if self.pane_is_dark():
-            return self.bg, self.fg
-        return rgb(PALETTES["dark"]["base00"]), rgb(PALETTES["dark"]["base05"])
+        self.inp = term.Input()
+        self.force_draw = False
+        self.quality = quality()
 
     # --- layout and rendering --------------------------------------------
     def layout(self):
-        """Displayed box in cells and the page region to render, in display pixels."""
-        cols, rows = shutil.get_terminal_size()
-        rows -= 1                                    # status line
-        ch, cw = self.cell
-        pane_w, pane_h = cols * cw, rows * ch
-        pw, ph = self.doc.size(self.page)
-        aspect = pw / ph
-        fit_w = pane_w if self.fit_width else min(pane_w, pane_h * aspect)
-        full_w = fit_w * self.zoom                   # whole page, display pixels
-        full_h = full_w / aspect
-        view_w, view_h = min(pane_w, full_w), min(pane_h, full_h)
-        self.max_ox = max(0.0, 1 - view_w / full_w)
-        self.max_oy = max(0.0, 1 - view_h / full_h)
-        self.ox = max(0.0, min(self.ox, self.max_ox))
-        self.oy = max(0.0, min(self.oy, self.max_oy))
-        box_c, box_r = max(1, round(view_w / cw)), max(1, round(view_h / ch))
-        return cols, rows, box_c, box_r, full_w, full_h, view_w, view_h
+        cols, lines = self.term_size()
+        lay = layout.compute(cols, lines, self.cell, self.doc.size(self.page), self.zoom, self.fit_width,
+                             self.ox, self.oy)
+        self.ox, self.oy = lay.ox, lay.oy
+        return lay
 
-    def render(self, full_w, full_h, view_w, view_h):
-        q = QUALITY
-        colors = self.page_colors() if self.dark else None
+    def page_colors(self):
+        """(paper, ink) for a dark page: the pane's colors, or graphite in a light pane."""
+        return (self.bg, self.fg) if statusline.is_dark(self.bg) else GRAPHITE
+
+    def render(self, lay):
+        """PNG for the current view, from the cache when possible; None if the page cannot be drawn."""
         pw, ph = self.doc.size(self.page)
-        x0, y0 = self.ox * pw, self.oy * ph
-        clip = (x0, y0, x0 + view_w / full_w * pw, y0 + view_h / full_h * ph)
+        colors = self.page_colors() if self.dark else None
+        clip = lay.clip(pw, ph)
         hints = self.hints is not None
+        q = self.quality
         while True:
-            q = min(q, (MAX_PIXELS / (view_w * view_h)) ** 0.5)
-            scale = full_w * q / pw
+            scale = lay.scale(pw, q, MAX_PIXELS)
             key = (self.page, round(scale, 4), tuple(round(c, 2) for c in clip), colors, self.query, hints)
             if key in self.cache:
                 return self.cache[key]
             try:
                 png = self.doc.render(self.page, scale, clip, colors, self.query, hints)
-            except Exception:
+            except Exception:  # noqa: BLE001 - a page PDFium cannot draw must not end the session
                 return None
             if len(png) <= MAX_PNG or q < 0.4:
-                if len(self.cache) > 12:
+                while len(self.cache) >= CACHE_SIZE:
                     self.cache.pop(next(iter(self.cache)))
                 self.cache[key] = png
                 return png
@@ -153,83 +123,50 @@ class Viewer:
         """While idle, render the next and previous page so a turn only has to send it.
 
         The image itself is not sent ahead: Herdr showed blank pages for images
-        uploaded first and placed later, so every page goes out in one step."""
+        uploaded first and placed later, so every page goes out in one step.
+        Returns True when it rendered something."""
         if self.hints is not None:
-            return
+            return False
         page, oy = self.page, self.oy
         try:
             for n in (page + 1, page - 1):
                 if 1 <= n <= self.doc.pages:
                     self.page, self.oy = n, 0.0
-                    sizes = self.layout()[4:]
-                    fresh = len(self.cache)
-                    self.render(*sizes)
-                    if len(self.cache) != fresh:
-                        return                        # one render per idle tick
+                    before = len(self.cache), next(reversed(self.cache), None)
+                    self.render(self.layout())
+                    if (len(self.cache), next(reversed(self.cache), None)) != before:
+                        return True                   # one render per idle tick
+            return False
         finally:
             self.page, self.oy = page, oy
             self.layout()
 
     # --- drawing ----------------------------------------------------------
-    def statusline(self, cols):
-        """One row in the shape of the nvim lualine bar: mode | file | ... | view | % | page."""
-        p = PALETTES["dark" if self.pane_is_dark() else "light"]
-        mode = "NORMAL"
+    def status(self):
         if self.input:
             mode = {":": "COMMAND", "/": "SEARCH"}[self.input[0]]
+            text = f"{self.input[0]}{self.input[1]}{statusline.CURSOR}"
         elif self.hints is not None:
-            mode = "LINK"
-        a, b, c = sgr(p["base00"], p[MODES[mode]], True), sgr(p["base05"], p["base01"]), sgr(p["base04"], p["base00"])
-        if self.input:
-            mid = f" {self.input[0]}{self.input[1]}█"
-        elif self.hints is not None:
-            mid = f" type a label: {self.hints}█"
+            mode, text = "LINK", f"type a label: {self.hints}{statusline.CURSOR}"
         else:
-            mid = " " + (self.count or self.msg or "? help")
-        view = f"fit-{'width' if self.fit_width else 'page'} │ {round(self.zoom * 100)}%"
-        if self.dark:
-            view = "dark │ " + view
-        left = [(a, f" {mode} "), (b, f" {os.path.basename(self.doc.path)} "), (c, mid)]
-        right = [(c, f"{view} "), (b, f" {round(100 * self.page / self.doc.pages)}% "),
-                 (a, f" {self.page}:{self.doc.pages} ")]
-        room = cols - sum(len(t) for _, t in left[:1] + right[1:])
-        if room < len(left[1][1]) + 8:               # narrow pane: drop the middle parts
-            left, right = left[:1], right[1:]
-        else:
-            used = sum(len(t) for _, t in left + right)
-            if used > cols:
-                right = right[1:]
-                used = sum(len(t) for _, t in left + right)
-            if used > cols:
-                left[2] = (c, left[2][1][:max(0, len(left[2][1]) - (used - cols))])
-        pad = max(0, cols - sum(len(t) for _, t in left + right))
-        line = "".join(s + t for s, t in left) + c + " " * pad + "".join(s + t for s, t in right) + "\x1b[m"
-        if self.url and self.url in line:            # OSC 8: the terminal can open it
-            line = line.replace(self.url, f"\x1b]8;;{self.url}\x1b\\\x1b[4m{self.url}\x1b[24m\x1b]8;;\x1b\\", 1)
-        return line
+            mode, text = "NORMAL", self.count or self.msg or "? help"
+        return statusline.Status(mode, os.path.basename(self.doc.path), text, self.page, self.doc.pages,
+                                 self.zoom, self.fit_width, self.dark, statusline.is_dark(self.bg), self.url)
 
     def draw(self):
-        cols, rows, box_c, box_r, *sizes = self.layout()
-        full_w, full_h, view_w, view_h = sizes
-        png = self.render(*sizes)
-        row0, col0 = (rows - box_r) // 2 + 1, (cols - box_c) // 2 + 1
-        self.box = (col0, row0, box_c, box_r, view_w / full_w, view_h / full_h)
-        o = [b"\x1b[?2026h\x1b_Ga=d,d=A,q=2\x1b\\\x1b[m\x1b[2J"]
+        lay = self.lay = self.layout()
+        png = self.render(lay)
+        out = [term.SYNC_BEGIN, term.DELETE_IMAGES, term.CLEAR]
         if png:
-            o.append(b"\x1b[%d;%dH" % (row0, col0))
-            b64 = base64.b64encode(png)
-            chunks = [b64[i:i + 4096] for i in range(0, len(b64), 4096)]
-            for i, c in enumerate(chunks):
-                head = b"a=T,f=100,c=%d,r=%d,C=1,q=2," % (box_c, box_r) if i == 0 else b""
-                o.append(b"\x1b_G" + head + b"m=%d;" % (i < len(chunks) - 1) + c + b"\x1b\\")
+            out += [term.move(lay.row0, lay.col0), term.image(png, lay.box_cols, lay.box_rows)]
         else:
             self.msg = "could not render this page"
-        o.append(b"\x1b[%d;1H" % (rows + 1) + self.statusline(cols).encode() + b"\x1b[?2026l")
-        os.write(1, b"".join(o))
+        out += [term.move(lay.rows + 1, 1), statusline.render(self.status(), lay.cols).encode(), term.SYNC_END]
+        self.write(b"".join(out))
 
     def draw_status(self):
-        cols, rows = shutil.get_terminal_size()
-        os.write(1, b"\x1b[%d;1H" % rows + self.statusline(cols).encode())
+        cols, lines = self.term_size()
+        self.write(term.move(lines, 1) + statusline.render(self.status(), cols).encode())
 
     # --- actions ----------------------------------------------------------
     def goto(self, n, top=0.0):
@@ -242,7 +179,8 @@ class Viewer:
         here = (self.page, self.oy)
         self.goto(n)
         if top is not None:
-            self.oy = top                            # layout() clamps it; no effect when the page fits
+            self.oy = top
+        self.layout()                                # clamp, so equal places compare equal
         if (self.page, self.oy) != here:
             self.back.append(here)
             self.forward.clear()
@@ -261,29 +199,18 @@ class Viewer:
         elif link.uri:
             self.url = link.uri
             self.msg = f"copied {link.uri}"
-            os.write(1, b"\x1b]52;c;" + base64.b64encode(link.uri.encode()) + b"\x07")
-
-    def cell_to_page(self, col, row):
-        """Screen cell (1-based) -> point on the page, or None outside the page."""
-        if not self.box:
-            return None
-        col0, row0, box_c, box_r, fx, fy = self.box
-        u, v = (col - col0 + 0.5) / box_c, (row - row0 + 0.5) / box_r
-        if not (0 <= u <= 1 and 0 <= v <= 1):
-            return None
-        pw, ph = self.doc.size(self.page)
-        return (self.ox + u * fx) * pw, (self.oy + v * fy) * ph
+            self.write(term.clipboard(link.uri))
 
     def click(self, col, row):
-        at = self.cell_to_page(col, row)
-        if not at:
+        if not self.lay:
             return
-        pw, ph = self.doc.size(self.page)
-        col0, row0, box_c, box_r, fx, fy = self.box
-        slack = 0.5 * max(fx * pw / box_c, fy * ph / box_r)   # half a cell, in page points
-        link = self.doc.link_at(self.page, *at, slack=slack)
-        if link:
-            self.follow(link)
+        size = self.doc.size(self.page)
+        at = self.lay.cell_to_page(col, row, *size)
+        if at:
+            slack = 0.5 * max(self.lay.cell_size_on_page(*size))     # half a cell
+            link = self.doc.link_at(self.page, *at, slack=slack)
+            if link:
+                self.follow(link)
 
     def hint_key(self, k):
         links = self.doc.links(self.page)
@@ -320,13 +247,14 @@ class Viewer:
         self.msg = "reloaded"
 
     def command(self, text):
+        """Run a : command. Returns False to quit."""
         text = text.strip()
-        if text in ("q", "q!", "qa", "wq", "x"):
+        if text in QUIT_COMMANDS:
             return False
         if text.isdigit():
             self.jump(int(text))
         elif re.fullmatch(r"\d+%", text):
-            self.zoom = max(0.25, min(8.0, int(text[:-1]) / 100))
+            self.zoom = layout.clamp_zoom(int(text[:-1]) / 100)
         elif text in ("h", "help"):
             self.pager(__doc__)
         elif text in ("noh", "nohlsearch"):
@@ -353,25 +281,26 @@ class Viewer:
         return True
 
     def key(self, k):
+        """Handle one key press or mouse event. Returns False to quit."""
         if self.input:
             return self.typing(k)
         self.msg, self.url = "", ""
-        m = MOUSE.fullmatch(k)
-        if m:
-            button, col, row, press = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4) == "M"
-            if button in (64, 65):
-                k = "k" if button == 64 else "j"     # wheel
+        mouse = term.parse_mouse(k)
+        if mouse:
+            if mouse.button in (64, 65):
+                k = "k" if mouse.button == 64 else "j"     # wheel
             else:
-                if button == 0 and not press and self.hints is None:
-                    self.click(col, row)             # act on release of the left button
+                if mouse.button == 0 and not mouse.press and self.hints is None:
+                    self.click(mouse.col, mouse.row)       # act on release of the left button
                 return True
         if self.hints is not None:
             return self.hint_key(k)
-        step = 0.25 / self.zoom
         if k.isdigit() and (self.count or k != "0"):
             self.count += k
             return True
         count, self.count = self.count, ""
+        lay = self.layout()
+        step = 0.25 / self.zoom
         if k in ("q", "\x03"):
             return False
         if count and k in ("\r", "\n", "g", "G"):
@@ -396,9 +325,9 @@ class Viewer:
         elif k == "G":
             self.jump(self.doc.pages)
         elif k in ("+", "=", "i"):
-            self.zoom = min(8.0, self.zoom * 1.25)
+            self.zoom = layout.clamp_zoom(self.zoom * ZOOM_STEP)
         elif k in ("-", "o"):
-            self.zoom = max(0.25, self.zoom / 1.25)
+            self.zoom = layout.clamp_zoom(self.zoom / ZOOM_STEP)
         elif k == "0":
             self.zoom, self.ox, self.oy = 1.0, 0.0, 0.0
         elif k == "w":
@@ -406,7 +335,7 @@ class Viewer:
         elif k == "d":
             self.dark = not self.dark
         elif k in ("j", "\x1b[B"):
-            if self.oy >= self.max_oy - 1e-6 and self.page < self.doc.pages:
+            if self.oy >= lay.max_oy - 1e-6 and self.page < self.doc.pages:
                 self.goto(self.page + 1)
             else:
                 self.oy += step
@@ -427,104 +356,123 @@ class Viewer:
             self.pager(self.doc.text(self.page))
         elif k == "?":
             self.pager(__doc__)
+        self.layout()                                # clamp the pan
         return True
 
     def pager(self, text):
-        os.write(1, MOUSE_OFF + b"\x1b_Ga=d,d=A,q=2\x1b\\\x1b[m\x1b[2J\x1b[H\x1b[?25h")
-        termios.tcsetattr(0, termios.TCSADRAIN, self.cooked)
-        subprocess.run(["less", "-c"], input=text.encode())
-        keys_mode()
-        os.write(1, b"\x1b[?25l" + MOUSE_ON)
+        """Show text in less, then come back."""
+        self.write(term.MOUSE_OFF + term.DELETE_IMAGES + term.CLEAR + term.move(1, 1) + term.SHOW_CURSOR)
+        self.show_text(text)
+        self.write(term.HIDE_CURSOR + term.MOUSE_ON)
         self.force_draw = True
 
+    def show_text(self, text):
+        termios.tcsetattr(0, termios.TCSADRAIN, self.cooked)
+        try:
+            subprocess.run(["less", "-c"], input=text.encode(), check=False)
+        finally:
+            keys_mode()
+
     # --- input ------------------------------------------------------------
-    def read_keys(self, timeout):
-        """None on timeout, else (keys, changed): terminal replies are absorbed."""
-        if not select.select([0], [], [], timeout)[0]:
-            return None
-        data = os.read(0, 4096).decode(errors="ignore")
+    def apply(self, events):
+        """Take in terminal replies. Returns True when the page must be redrawn."""
         changed = False
-        for m in REPLIES.finditer(data):
-            if m.group(1):
-                cell = (int(m.group(1)) or 20, int(m.group(2)) or 10)
+        for kind, value in events:
+            if kind == "cell":
+                cell = (value[0] or 20, value[1] or 10)
                 changed |= cell != self.cell
                 self.cell = cell
-            elif m.group(3):
-                color = tuple(int(x[:2], 16) for x in m.group(4, 5, 6))
-                which = "bg" if m.group(3) == "1" else "fg"
-                changed |= color != getattr(self, which)
-                setattr(self, which, color)
-            else:
-                os.write(1, QUERY_COLORS)             # scheme changed: ask for the new colors
-        return KEYS.findall(REPLIES.sub("", data)), changed
+            elif kind in ("fg", "bg"):
+                changed |= value != getattr(self, kind)
+                setattr(self, kind, value)
+            elif kind == "theme":
+                self.write(term.QUERY_COLORS)         # ask for the new colors
+        return changed
 
     def state(self):
         return (self.page, self.zoom, self.ox, self.oy, self.fit_width, self.dark, self.doc.mtime,
                 self.query, self.hints is not None)
 
+    def handle(self, keys, events=()):
+        """Process one batch of input. Returns 'quit', 'draw', 'status', or None."""
+        changed = self.apply(events)
+        before = self.state()
+        for k in keys:
+            if not self.key(k):
+                return "quit"
+        if changed or self.force_draw or before != self.state():
+            self.force_draw = False
+            return "draw"
+        return "status" if keys else None
+
+    def idle(self):
+        """Work for a quiet moment. Returns True when the page must be redrawn."""
+        if self.doc.changed():
+            try:
+                self.reload()
+                return True
+            except ValueError:
+                return False                          # the file is mid-write: try again next tick
+        self.preload()
+        return False
+
+    def read(self, timeout):
+        """None on timeout, else (keys, events)."""
+        if self.inp.pending:
+            timeout = min(timeout, 0.05)              # a held Escape: do not keep the user waiting
+        if not select.select([0], [], [], timeout)[0]:
+            return (self.inp.flush(), []) if self.inp.pending else None
+        return self.inp.feed(os.read(0, 4096).decode(errors="ignore"))
+
     def run(self):
         self.cooked = termios.tcgetattr(0)
-        self.force_draw = False
         resized = [False]
+
+        def stop(*_):
+            raise SystemExit(0)                       # unwind through `finally`: leave the terminal clean
+
         signal.signal(signal.SIGWINCH, lambda *_: resized.__setitem__(0, True))
-        os.write(1, b"\x1b[?1049h\x1b[?25l\x1b[?2031h" + MOUSE_ON)
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGHUP, stop)
+        self.write(term.ENTER + term.MOUSE_ON)
         keys_mode()
         try:
-            os.write(1, b"\x1b[16t" + QUERY_COLORS)    # cell size in pixels, pane colors
-            pending, waited = [], 0
-            while waited < 3 and (got := self.read_keys(0.15)) is not None:
-                pending += got[0]
-                waited += 1
+            self.write(term.QUERY_CELL + term.QUERY_COLORS)
+            keys = []
+            for _ in range(3):                         # collect the replies before the first draw
+                got = self.read(0.15)
+                if got is None:
+                    break
+                keys += got[0]
+                self.apply(got[1])
             self.draw()
-            busy = True
+            busy, got = True, (keys, []) if keys else None
             while True:
-                try:
-                    got = (pending, False) if pending else self.read_keys(0.15 if busy else 1.0)
-                except InterruptedError:
-                    got = None
-                pending = []
+                if got is None:
+                    try:
+                        got = self.read(0.15 if busy else 1.0)
+                    except InterruptedError:
+                        got = None
                 busy = got is not None
-                redraw = False
+                action = "draw" if got is None and self.idle() else None
+                if got is not None:
+                    action = self.handle(*got)
+                    if action == "quit":
+                        return
+                got = None
                 if resized[0]:
                     resized[0] = False
-                    os.write(1, b"\x1b[16t")
-                    redraw = True
-                if got is None:
-                    self.preload()
-                    if self.doc.changed():
-                        try:
-                            self.reload()
-                            redraw = True
-                        except Exception:
-                            pass                       # file is mid-write: try again next tick
-                else:
-                    keys, changed = got
-                    before = self.state()
-                    for k in keys:
-                        if not self.key(k):
-                            return
-                    if changed or self.force_draw or before != self.state():
-                        redraw = True
-                    elif keys:
-                        self.draw_status()             # typing: only the bottom line changes
-                    self.force_draw = False
-                if redraw:
+                    self.write(term.QUERY_CELL)
+                    action = "draw"
+                if action == "draw":
                     self.draw()
                     busy = True
+                elif action == "status":
+                    self.draw_status()
         finally:
-            os.write(1, MOUSE_OFF + b"\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?2031l\x1b[m\x1b[?25h\x1b[?1049l")
-            termios.tcsetattr(0, termios.TCSADRAIN, self.cooked)
-
-
-def main():
-    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
-        sys.exit(__doc__)
-    try:
-        viewer = Viewer(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-    except Exception as e:
-        sys.exit(f"pdfview: {e}")
-    viewer.run()
-
-
-if __name__ == "__main__":
-    main()
+            try:
+                self.write(term.MOUSE_OFF + term.DELETE_IMAGES + term.LEAVE)
+            except OSError:
+                pass                                  # the terminal is gone (hangup)
+            # TCSANOW: draining would block forever when nobody reads the terminal anymore.
+            termios.tcsetattr(0, termios.TCSANOW, self.cooked)
