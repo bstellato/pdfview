@@ -1,0 +1,72 @@
+# pdfview
+
+A PDF viewer for the terminal, made for [Herdr](https://herdr.dev) panes.
+
+It shows each page as an image through the kitty graphics protocol. Viewers such
+as fancy-cat and tdf do not work in a Herdr pane (app plus herdr-core), for three
+reasons found on 2026-12-15 with hc 0.1.23:
+
+1. The core does not answer the kitty graphics capability query.
+2. The core reports the pane's pixel size as 0x0 in the pty window size.
+3. Large images are dropped: a 3 MB image showed, a 12 MB one did not and
+   removed the images already on screen. fancy-cat sends about 10 MB of raw
+   pixels per page.
+
+pdfview asks for none of that. It reads the cell size with `CSI 16 t`, sends
+every page as one compressed PNG (0.2 to 1.5 MB), and keeps each image under
+2.5 MB by rendering coarser when needed.
+
+## Install
+
+```sh
+uv tool install -e ~/work/tools/pdfview    # puts `pdfview` on the PATH
+pdfview paper.pdf [page]
+```
+
+Or, from the checkout, `uv run pdfview paper.pdf`.
+
+## Keys
+
+| Keys | Action |
+|---|---|
+| `n` `p`, space, arrows, PgUp/PgDn | next / previous page |
+| `12` then Enter or `g`; `g`, `G` | go to page; first, last |
+| `+` `-` (or `i` `o`), `0` | zoom in, out, reset |
+| `w` | fit width / fit page |
+| `h` `j` `k` `l`, mouse wheel | pan; `j`/`k` turn the page at the edge |
+| click | follow a link |
+| `f` | label the links on the page, then type a label |
+| `Ctrl-o`, `Tab` | back, forward after a jump |
+| `/`, `N` | search (matches are highlighted), next match |
+| `d` | dark page: recolor paper and ink to the pane's colors |
+| `t` | page text in `less`, to select and copy |
+| `r` | reload; also automatic when the file changes |
+| `:` | command line: `:12`, `:150%`, `:noh`, `:help`, `:q` |
+| `q` | quit |
+
+A link inside the document jumps to its target. A link that leaves the document
+is copied to the clipboard (OSC 52) and shown on the bottom line as a terminal
+hyperlink (OSC 8), because the viewer usually runs on another machine than the
+browser.
+
+The bottom line follows the lualine theme in the dotfiles (Herdr graphite and
+paper palettes) and picks the palette from the pane's background.
+
+## Known limits
+
+- One transfer per page turn. Uploading the next page ahead of time and showing
+  it later gave blank pages in Herdr, so pdfview only renders ahead, locally.
+- `PDFVIEW_QUALITY=1` halves the render resolution when the link to the app is slow.
+- No text selection on the page itself; use `t`.
+
+## Development
+
+```sh
+uv run pytest
+```
+
+`tests/test_viewer.py` drives the real program through a pty and reads the
+escape sequences it writes, so it needs no terminal.
+
+PyMuPDF is licensed under the AGPL. This repository is private; publishing it
+would mean releasing it under the AGPL too.
