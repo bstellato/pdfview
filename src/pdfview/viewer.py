@@ -424,7 +424,7 @@ class Viewer:
         elif k == "N":
             self.find(self.page % self.doc.pages + 1)
         elif k == "t":
-            self.pager(self.doc.text_layout(self.page))
+            self.pager(self.doc.text(self.page))
         elif k == "?":
             self.pager(__doc__)
         return True

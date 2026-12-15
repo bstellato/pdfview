@@ -31,11 +31,24 @@ they should land. Each step is one pull request with CI green.
 - [x] `main` requires the `ci` check; work goes through pull requests. The rule
   does not bind the repository admin, so an emergency push stays possible.
 
-Found while setting this up: PyMuPDF 2.x (October 2026 on) hard-depends on
-onnxruntime, numpy, and its layout and LLM packages. That is a 257 MB install
-with no Python 3.15 wheels. `pyproject.toml` pins `pymupdf<2`; 1.28.2 has no
-dependencies and all we use. If the 1.x line stops getting fixes, pypdfium2 is
-the fallback (same links, outline, and search on our test document).
+## 1b. PDF engine: PyMuPDF to pypdfium2
+
+- [x] Replace PyMuPDF with pypdfium2 (PDFium) plus Pillow for drawing.
+
+Why: PyMuPDF 2.x (October 2026 on) hard-depends on onnxruntime, numpy, and its
+layout and LLM packages. That is a 257 MB install with no Python 3.15 wheels,
+and staying on the 1.x line meant depending on a branch with an unknown future.
+pypdfium2 has no dependencies and one wheel for every Python version.
+
+What it took: links are read through PDFium's low-level API, and labels,
+highlights, and the dark page are drawn with Pillow. `document.py` hands out
+all geometry in view space (top-left origin, rotation applied), and a test
+checks a link on a rotated page against the ink under it. On the 37-page test
+document both engines find the same 418 links.
+
+Known differences: the `t` text view is in file order (PyMuPDF could sort by
+position); only PDF is supported (no EPUB or comic archives); page PNGs are
+about 40% larger than MuPDF's encoder made them, which step 3 addresses.
 
 ## 2. Unit tests
 
@@ -76,7 +89,7 @@ What CI cannot test is Herdr itself. For that:
 
 ## 3. Speed
 
-Measured on one 1855x2400 page: render plus PNG encode takes about 40 ms. The
+Measured on one 1855x2400 page: render plus PNG encode takes about 30 ms. The
 rest of a page turn is the image travelling through herdr-core to the app and
 being decoded there. So the work is about sending less and sending earlier,
 not about a faster language. A Rust rewrite is not planned; revisit only if
@@ -86,8 +99,10 @@ the measurements below say local time matters.
   time and bytes per draw. A `bench/` script reports the same for three sample
   documents (text, scanned, figure-heavy). Numbers go into this file.
 - [ ] **Send less.**
-  - Grayscale for pages without color (measured: 254 kB instead of 457 kB).
-  - Stronger PNG settings where they pay off; check palette PNGs for text pages.
+  - Grayscale for pages without color (measured with PDFium: 294 kB instead
+    of 650 kB for a text page, 837 kB instead of 1521 kB for a scan).
+  - PNG row filters and palette PNGs for text pages; our encoder writes
+    unfiltered rows today.
 - [ ] **Show something at once.** Draw the page at half resolution right away
   (about a quarter of the data) and replace it with the sharp one after a short
   idle. Holding `n` then never waits for sharp pages nobody reads.
@@ -134,8 +149,8 @@ Goal: `brew install pdfview` works on a Mac with nothing else set up.
 - [ ] **homebrew-core later.** Core asks for a stable release history and a
   minimum of public interest (stars, forks, watchers), and it builds every
   dependency from source. Apply once the tool has both; until then the tap is
-  the supported route. The choice of PDF engine matters here: core has formulas
-  for MuPDF and PyMuPDF, but none for PDFium.
+  the supported route. Core has no PDFium formula, so getting in would mean
+  packaging PDFium there first or a core-only build on another engine.
 - [ ] Decide whether to publish on PyPI too. The names `pdfview` on PyPI and in
   Homebrew were both free on 2026-12-15.
 

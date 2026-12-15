@@ -1,20 +1,88 @@
-from pdfview.document import Document, hint_labels
+import os
+import shutil
+import time
+
+import pytest
+from conftest import BOX_VIEW, decode
+
+from pdfview.document import Document, Heading, hint_labels, png_encode
+
+FULL = (0, 0, 600, 800)
 
 
+def near(a, b, tol=0.5):
+    return all(abs(x - y) <= tol for x, y in zip(a, b, strict=True))
+
+
+# --- opening ------------------------------------------------------------------
 def test_pages_and_size(sample):
     doc = Document(sample)
     assert doc.pages == 5
     assert doc.size(1) == (600, 800)
-    assert doc.size(3) == (800, 600)          # rotation is baked in
+    assert doc.size(3) == (800, 600)          # rotated page, as displayed
 
 
+def test_missing_file():
+    with pytest.raises(ValueError, match="no such file"):
+        Document("/nonexistent/x.pdf")
+
+
+def test_not_a_pdf(tmp_path):
+    path = tmp_path / "x.pdf"
+    path.write_text("this is not a pdf")
+    with pytest.raises(ValueError, match="not a readable PDF"):
+        Document(str(path))
+
+
+def test_encrypted(encrypted):
+    with pytest.raises(ValueError, match="password-protected"):
+        Document(encrypted)
+    doc = Document(encrypted, password="secret")
+    assert doc.pages == 2 and "Locked page one" in doc.text(1)
+
+
+def test_reload_after_the_file_changes(tmp_path, sample):
+    path = tmp_path / "live.pdf"
+    shutil.copy(sample, path)
+    doc = Document(str(path))
+    assert not doc.changed()
+    import pdfgen
+    path.write_bytes(pdfgen.build([dict(text=[(72, 100, 20, "Only page")])]))
+    os.utime(path, (time.time() + 5, time.time() + 5))
+    assert doc.changed()
+    doc.load()
+    assert doc.pages == 1 and "Only page" in doc.text(1) and not doc.changed()
+
+
+def test_changed_survives_a_missing_file(tmp_path, sample):
+    path = tmp_path / "gone.pdf"
+    shutil.copy(sample, path)
+    doc = Document(str(path))
+    path.unlink()
+    assert doc.changed() is False             # mid-rebuild: keep showing what we have
+
+
+# --- links --------------------------------------------------------------------
 def test_links(sample):
     doc = Document(sample)
-    inside, outside = doc.links(1)
-    assert inside.page == 4 and inside.uri is None
-    assert abs(inside.top - 0.5) < 0.01
-    assert outside.uri == "https://example.org/x" and outside.page is None
+    to_page, to_named, to_url = doc.links(1)
+    assert near(to_page.rect, (72, 288, 172, 304))
+    assert to_page.page == 4 and to_page.uri is None and abs(to_page.top - 0.5) < 0.01
+    assert to_named.page == 2 and abs(to_named.top - 0.25) < 0.01
+    assert to_url.uri == "https://example.org/x" and to_url.page is None
     assert doc.links(2) == []
+
+
+def test_links_on_a_rotated_page_are_in_view_space(sample):
+    doc = Document(sample)
+    (link,) = doc.links(3)
+    assert link.page == 5
+    assert near(link.rect, BOX_VIEW)
+    # The same box is painted black on the page: the link must sit on the ink.
+    image = decode(doc.render(3, 1.0, (0, 0, 800, 600)))
+    cx, cy = (link.rect[0] + link.rect[2]) / 2, (link.rect[1] + link.rect[3]) / 2
+    assert image.getpixel((round(cx), round(cy))) == (0, 0, 0)
+    assert image.getpixel((round(link.rect[0] - 10), round(cy))) == (255, 255, 255)
 
 
 def test_link_at(sample):
@@ -26,33 +94,107 @@ def test_link_at(sample):
     assert doc.link_at(1, 100, 310, slack=8).page == 4   # nearest within slack
 
 
-def test_find_wraps(sample):
-    doc = Document(sample)
-    assert doc.find("needle", 1) == 4
-    assert doc.find("needle", 5) == 4
-    assert doc.find("absent", 1) is None
-
-
-def test_render_variants(sample):
-    doc = Document(sample)
-    clip = (0, 0, 600, 800)
-    plain = doc.render(1, 1.0, clip)
-    assert plain[:8] == b"\x89PNG\r\n\x1a\n"
-    assert doc.render(1, 1.0, clip, hints=True) != plain
-    assert doc.render(4, 1.0, clip, query="needle") != doc.render(4, 1.0, clip)
-    dark = doc.render(1, 1.0, clip, colors=((23, 25, 29), (210, 212, 217)))
-    assert dark != plain
-
-
-def test_dark_page_colors(sample):
-    import pymupdf
-    doc = Document(sample)
-    png = doc.render(2, 0.5, (0, 0, 600, 800), colors=((23, 25, 29), (210, 212, 217)))
-    pix = pymupdf.Pixmap(png)
-    assert tuple(pix.pixel(5, 5)) == (23, 25, 29)        # paper took the pane background
+def test_links_are_sorted_top_to_bottom(sample):
+    tops = [link.rect[1] for link in Document(sample).links(1)]
+    assert tops == sorted(tops)
 
 
 def test_hint_labels():
+    assert hint_labels(0) == []
     assert hint_labels(3) == ["a", "s", "d"]
     many = hint_labels(40)
     assert len(set(many)) == 40 and {len(label) for label in many} == {2}
+
+
+# --- outline ------------------------------------------------------------------
+def test_outline(sample):
+    assert Document(sample).outline() == [
+        Heading(1, "Part one", 1), Heading(2, "Chapter 1.1", 2), Heading(2, "Chapter 1.2", 3),
+        Heading(1, "Part two", 4)]
+
+
+def test_outline_empty(tmp_path):
+    import pdfgen
+    path = tmp_path / "flat.pdf"
+    path.write_bytes(pdfgen.build([dict(text=[(72, 100, 20, "No outline")])]))
+    assert Document(str(path)).outline() == []
+
+
+# --- text ---------------------------------------------------------------------
+def test_text(sample):
+    assert "Page 2 heading" in Document(sample).text(2)
+
+
+def test_find_wraps_and_ignores_case(sample):
+    doc = Document(sample)
+    assert doc.find("needle", 1) == 4
+    assert doc.find("NEEDLE", 5) == 4
+    assert doc.find("absent", 1) is None
+    assert doc.find("", 1) is None
+
+
+def test_matches_give_rectangles_on_the_text(sample):
+    doc = Document(sample)
+    rects = doc.matches(4, "needle")
+    assert len(rects) == 2                    # "Needle" and "needle"
+    for x0, y0, x1, y1 in rects:
+        assert 72 < x0 < x1 < 300 and 125 < y0 < y1 < 146      # on the 12 pt line at y 140
+    assert doc.matches(2, "needle") == []
+
+
+# --- rendering ------------------------------------------------------------------
+def test_render_is_a_png_of_the_requested_size(sample):
+    png = Document(sample).render(1, 1.5, FULL)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    assert decode(png).size == (900, 1200)
+
+
+def test_render_clip_shows_that_region(sample):
+    doc = Document(sample)
+    whole = decode(doc.render(3, 1.0, (0, 0, 800, 600)))
+    x0, y0, x1, y1 = BOX_VIEW
+    part = decode(doc.render(3, 1.0, (x0 - 20, y0 - 20, x1 + 20, y1 + 20)))
+    assert part.size == (round(x1 - x0) + 40, round(y1 - y0) + 40)
+    assert part.getpixel((40, 70)) == (0, 0, 0) and part.getpixel((5, 5)) == (255, 255, 255)
+    assert whole.crop((int(x0) - 20, int(y0) - 20, int(x1) + 20, int(y1) + 20)).tobytes() == part.tobytes()
+
+
+def test_render_clip_is_clamped_to_the_page(sample):
+    image = decode(Document(sample).render(1, 1.0, (-50, -50, 700, 900)))
+    assert image.size == (600, 800)
+
+
+def test_dark_page_recolors_paper_and_ink(sample):
+    paper, ink = (23, 25, 29), (210, 212, 217)
+    image = decode(Document(sample).render(3, 1.0, (0, 0, 800, 600), colors=(paper, ink)))
+    assert image.getpixel((5, 5)) == paper
+    x0, y0, x1, y1 = BOX_VIEW
+    assert image.getpixel((round((x0 + x1) / 2), round((y0 + y1) / 2))) == ink
+
+
+def test_search_highlight_tints_the_match(sample):
+    doc = Document(sample)
+    plain, marked = decode(doc.render(4, 2.0, FULL)), decode(doc.render(4, 2.0, FULL, query="needle"))
+    x0, y0, x1, y1 = doc.matches(4, "needle")[0]
+    r, g, b = marked.getpixel((round(2 * x0) + 2, round(2 * y0) + 2))     # a corner of the box, off the glyphs
+    assert (r, g, b) != (255, 255, 255) and b < r                          # yellowish
+    assert marked.getpixel((20, 20)) == plain.getpixel((20, 20)) == (255, 255, 255)
+
+
+def test_hints_draw_a_label_left_of_each_link(sample):
+    doc = Document(sample)
+    plain, hinted = decode(doc.render(1, 2.0, FULL)), decode(doc.render(1, 2.0, FULL, hints=True))
+    for link in doc.links(1):
+        x0, y0, x1, y1 = (2 * v for v in link.rect)
+        label_box = (round(x0 - 16), round((y0 + y1) / 2 - 8), round(x0 - 2), round((y0 + y1) / 2 + 8))
+        assert hinted.crop(label_box).tobytes() != plain.crop(label_box).tobytes()
+    assert hinted.getpixel((1100, 1500)) == (255, 255, 255)                # nothing drawn elsewhere
+
+
+def test_png_encode_round_trips():
+    from PIL import Image
+    for mode, color in (("RGB", (10, 200, 30)), ("L", 77)):
+        image = Image.new(mode, (37, 11), color)
+        image.putpixel((3, 4), (255, 0, 0) if mode == "RGB" else 255)
+        back = decode(png_encode(image))
+        assert back.size == (37, 11) and back.tobytes() == image.convert("RGB").tobytes()

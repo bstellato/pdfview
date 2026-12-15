@@ -7,10 +7,9 @@ license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "Bartolomeo Stellato" }]
 requires-python = ">=3.11"
-# PyMuPDF 2.x (October 2026 on) hard-depends on onnxruntime, numpy, and its
-# layout and LLM packages: a 257 MB install that has no Python 3.15 wheels.
-# The 1.x line has no dependencies and everything pdfview uses.
-dependencies = ["pymupdf>=1.24,<2"]
+# PDFium through pypdfium2 (no dependencies of its own); Pillow draws link
+# labels and search highlights. PyMuPDF was dropped on 2026-12-15, see PLAN.md.
+dependencies = ["pypdfium2>=5,<6", "pillow>=10.1"]
 
 [project.scripts]
 pdfview = "pdfview.viewer:main"
