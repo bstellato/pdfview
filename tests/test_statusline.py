@@ -5,7 +5,7 @@ import pytest
 from pdfview import statusline
 from pdfview.statusline import Status, render, segments
 
-BASE = dict(mode="NORMAL", name="paper.pdf", text="? help", page=3, pages=37, zoom=1.0)
+BASE = dict(mode="NORMAL", text="? help", page=3, pages=37, zoom=1.0)
 
 
 def plain(text):
@@ -16,21 +16,21 @@ def plain(text):
 def test_full_bar_has_every_part_in_order():
     bar = "".join(t for _, t in segments(Status(**BASE), 100))
     assert len(bar) == 100
-    assert bar.startswith(" NORMAL  paper.pdf  ? help")
+    assert bar.startswith(" NORMAL  ? help ")
     assert bar.endswith(f"fit-page {statusline.BAR} 100%  8%  3:37 ")
 
 
 @pytest.mark.parametrize("cols", range(1, 140))
 def test_bar_is_exactly_the_pane_width(cols):
-    for status in (Status(**BASE), Status(**{**BASE, "text": "x" * 300}), Status(**{**BASE, "name": "n" * 200})):
+    for status in (Status(**BASE), Status(**{**BASE, "text": "x" * 300})):
         parts = segments(status, cols)
         assert sum(len(t) for _, t in parts) == cols, (cols, parts)
         assert len(plain(render(status, cols))) == cols
 
 
 def test_narrow_pane_keeps_mode_percent_and_page():
-    bar = "".join(t for _, t in segments(Status(**BASE), 30))
-    assert " NORMAL " in bar and " 3:37 " in bar and "paper.pdf" not in bar
+    bar = "".join(t for _, t in segments(Status(**BASE), 22))
+    assert bar == " NORMAL " + " " * 4 + " 8%  3:37 "
 
 
 def test_long_message_is_cut_before_the_right_side():
@@ -54,7 +54,7 @@ def test_mode_block_uses_the_lualine_colors(mode, color):
 def test_light_pane_uses_the_paper_palette():
     out = render(Status(**{**BASE, "dark_pane": False}), 100)
     assert out.startswith("\x1b[0;1;38;2;255;255;255;48;2;31;98;208m NORMAL ")
-    assert "48;2;243;244;246m paper.pdf " in out
+    assert "48;2;243;244;246m 8% " in out
 
 
 def test_url_in_the_message_becomes_a_hyperlink():

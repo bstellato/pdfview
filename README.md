@@ -41,6 +41,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `d` | dark page: recolor paper and ink to the pane's colors |
 | `t` | page text in `less`, to select and copy |
 | `r` | reload; also automatic when the file changes |
+| `Ctrl-g` | show the file's path and page count (also `:f`) |
 | `:` | command line: `:12`, `:150%`, `:noh`, `:help`, `:q` |
 | `q` | quit |
 

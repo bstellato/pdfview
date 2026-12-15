@@ -326,15 +326,31 @@ def test_draw_writes_one_frame(f):
 def test_title_names_the_file_and_page_and_is_sent_only_when_it_changes(sample):
     fake = Fake(Document(sample))
     fake.v.draw()
-    assert fake.written().startswith(term.title("pdfview sample.pdf \u00b7 1/5"))
+    assert fake.written().startswith(term.title("pdfview sample.pdf"))
     fake.out.clear()
-    fake.keys("i")
+    fake.keys("i", "G")
     fake.v.draw()
-    assert b"\x1b]2;" not in fake.written()           # zoom: same title
-    fake.out.clear()
-    fake.keys("G")
-    fake.v.draw()
-    assert fake.written().startswith(term.title("pdfview sample.pdf \u00b7 5/5"))
+    assert b"\x1b]2;" not in fake.written()           # the page is on the bottom line, not in the title
+
+
+def test_file_info_on_opening_and_on_demand(sample, monkeypatch):
+    fake = Fake(Document(sample))
+    info = f'"{sample}" 5 pages'
+    assert fake.v.status().text == info               # shown on opening, as vim does
+    fake.keys("n")
+    assert fake.v.status().text == "? help"           # until the first key
+    assert fake.keys("\x07") == "status" and fake.v.msg == info
+    fake.keys("n", ":", "f", "\r")
+    assert fake.v.msg == info
+    import os
+    monkeypatch.setenv("HOME", os.path.dirname(sample))
+    assert fake.v.file_info() == '"~/sample.pdf" 5 pages'
+
+
+def test_file_info_counts_one_page(tmp_path):
+    path = tmp_path / "one.pdf"
+    path.write_bytes(pdfgen.build([{}]))
+    assert Fake(Document(str(path))).v.file_info().endswith('one.pdf" 1 page')
 
 
 def test_typing_redraws_only_the_status_line(f):

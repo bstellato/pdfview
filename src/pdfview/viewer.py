@@ -12,6 +12,7 @@ a graphics capability query. The bottom line follows the nvim lualine theme
   h j k l / arrows     pan (j/k turn the page at the edge); the wheel scrolls
   click                follow a link      f             label the links, type a label
   Ctrl-o / Tab         back / forward after a jump
+  Ctrl-g               show the file's path and page count (also :f)
   /                    search text        N             next match
   d                    dark page on / off (recolor paper and ink to the pane)
   t                    page text in less (select and copy there)
@@ -75,6 +76,7 @@ class Viewer:
         self.bg, self.fg = GRAPHITE
         self.dark = False                # recolor the page (toggle with `d`)
         self.count, self.msg, self.url, self.query = "", "", "", ""
+        self.msg = self.file_info()      # shown until the first key, as vim does on opening a file
         self.input = None                # [":" or "/", text] while typing on the bottom line
         self.hints = None                # typed label prefix while link labels are shown
         self.back, self.forward = [], []  # jump history: (page, oy)
@@ -151,12 +153,19 @@ class Viewer:
             mode, text = "LINK", f"type a label: {self.hints}{statusline.CURSOR}"
         else:
             mode, text = "NORMAL", self.count or self.msg or "? help"
-        return statusline.Status(mode, os.path.basename(self.doc.path), text, self.page, self.doc.pages,
+        return statusline.Status(mode, text, self.page, self.doc.pages,
                                  self.zoom, self.fit_width, self.dark, statusline.is_dark(self.bg), self.url)
 
     def title(self):
-        """Like `nvim README.md`: the program, the file without its folders, then the page."""
-        return f"pdfview {os.path.basename(self.doc.path)} \u00b7 {self.page}/{self.doc.pages}"
+        """Like `nvim README.md`: the program and the file without its folders. The page is on the bottom line."""
+        return f"pdfview {os.path.basename(self.doc.path)}"
+
+    def file_info(self):
+        """Like vim's Ctrl-g: the file's path and size."""
+        path, home = os.path.abspath(self.doc.path), os.path.expanduser("~")
+        if path.startswith(home + os.sep):
+            path = "~" + path[len(home):]
+        return f'"{path}" {self.doc.pages} page{"s" if self.doc.pages != 1 else ""}'
 
     def draw(self):
         if self.title() != self.shown_title:
@@ -265,6 +274,8 @@ class Viewer:
             self.zoom = layout.clamp_zoom(int(text[:-1]) / 100)
         elif text in ("h", "help"):
             self.pager(__doc__)
+        elif text in ("f", "file"):
+            self.msg = self.file_info()
         elif text in ("noh", "nohlsearch"):
             self.query = ""
         elif text:
@@ -320,6 +331,8 @@ class Viewer:
                 self.hints = ""
             else:
                 self.msg = "no links on this page"
+        elif k == "\x07":
+            self.msg = self.file_info()
         elif k == "\x0f":
             self.history(self.back, self.forward)
         elif k == "\t":
