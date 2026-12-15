@@ -301,6 +301,7 @@ def test_check_terminal_end_to_end(tmp_path):
         s.close()
 
 
-def test_title_follows_the_page(view):
-    assert b"\x1b[22;2t" in view.buf and "\x1b]2;pdfview sample.pdf \u00b7 1/5\x1b\\".encode() in view.buf
-    view.send("n").expect_output("\x1b]2;pdfview sample.pdf \u00b7 2/5\x1b\\".encode())
+def test_title_names_the_file(view):
+    assert b"\x1b[22;2t" in view.buf and b"\x1b]2;pdfview sample.pdf\x1b\\" in view.buf
+    view.send("n").expect(" 2:5 ")
+    assert b"\x1b]2;" not in view.buf[view.mark:]             # the title does not follow the page

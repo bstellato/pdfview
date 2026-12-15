@@ -18,7 +18,6 @@ BAR = "│"
 @dataclass(frozen=True)
 class Status:
     mode: str              # a key of MODES
-    name: str              # file name
     text: str              # middle part: message, typed input, or hint
     page: int
     pages: int
@@ -54,20 +53,20 @@ def shorten(url, n):
 
 
 def segments(s, cols):
-    """The bar as (style, text) pairs: 'a' mode block, 'b' file block, 'c' plain, 'u' the URL. Exactly cols wide.
+    """The bar as (style, text) pairs: 'a' mode block, 'b' percent block, 'c' plain, 'u' the URL. Exactly cols wide.
 
     A URL that does not fit is shortened in the middle, never cut off: the 'u' part
     becomes a hyperlink to the whole URL, and a cut-off one would be opened as it reads."""
     view = f"fit-{'width' if s.fit_width else 'page'} {BAR} {round(s.zoom * 100)}%"
     if s.dark_page:
         view = f"dark {BAR} {view}"
-    left = [("a", f" {s.mode} "), ("b", f" {s.name} "), ("c", f" {s.text}")]
+    left = [("a", f" {s.mode} "), ("c", f" {s.text}")]
     right = [("c", f"{view} "), ("b", f" {round(100 * s.page / s.pages)}% "), ("a", f" {s.page}:{s.pages} ")]
 
     def width(parts):
         return sum(len(t) for _, t in parts)
 
-    if cols - width(left[:1] + right[1:]) < len(left[1][1]) + 8:   # narrow pane: mode, percent, page
+    if cols - width(left[:1] + right[1:]) < 10:                    # narrow pane: mode, percent, page
         left, right = left[:1], right[1:]
         while width(left + right) > cols and right:
             right = right[1:]
@@ -77,18 +76,15 @@ def segments(s, cols):
         if width(left + right) > cols:
             right = right[1:]                                       # drop the view part first
         over = width(left + right) - cols
-        before, found, after = left[2][1].partition(s.url) if s.url else (left[2][1], "", "")
+        before, found, after = left[1][1].partition(s.url) if s.url else (left[1][1], "", "")
         if found:                                                   # then shorten the URL in the message
             label = shorten(s.url, len(s.url) - max(0, over))
-            left[2:] = [("c", before), ("u", label), ("c", after)]
+            left[1:] = [("c", before), ("u", label), ("c", after)]
         elif over > 0:                                              # or the message itself
-            left[2] = ("c", left[2][1][:max(0, len(left[2][1]) - over)])
+            left[1] = ("c", left[1][1][:max(0, len(left[1][1]) - over)])
         over = width(left + right) - cols
         if over > 0:                                                # still too wide: give up on the URL
-            left[2:] = [("c", "".join(t for _, t in left[2:])[:max(0, width(left[2:]) - over)])]
-        over = width(left + right) - cols
-        if over > 0:                                                # then the file name
-            left[1] = ("b", left[1][1][:max(0, len(left[1][1]) - over)])
+            left[1:] = [("c", "".join(t for _, t in left[1:])[:max(0, width(left[1:]) - over)])]
     pad = cols - width(left + right)
     return left + [("c", " " * pad)] + right
 
