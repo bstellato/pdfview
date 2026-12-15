@@ -52,15 +52,16 @@ about 40% larger than MuPDF's encoder made them, which step 3 addresses.
 
 ## 2. Unit tests
 
-Today most logic sits inside `Viewer`, next to the terminal I/O, so it can only
-be tested through a pty. That is slow (30 s for 17 tests) and coarse.
+Done on 2026-12-15: 309 tests, 97% coverage, 27 s (the pty tests take most of it).
+Before, most logic sat inside `Viewer`, next to the terminal I/O, so it could only
+be tested through a pty.
 
-- [ ] Split the pure logic out of `Viewer`, with no behavior change:
+- [x] Split the pure logic out of `Viewer`, with no behavior change:
   - `layout.py`: pane size, cell size, page size, zoom, pan in; box and clip out.
   - `term.py`: kitty image framing, reply parsing, key tokenizing, mouse events.
   - `statusline.py`: bar text and colors from a plain state record.
   - `Viewer` keeps state, key handling, and the event loop.
-- [ ] Unit tests on those modules (fast, no pty):
+- [x] Unit tests on those modules (fast, no pty):
   - Layout: fit page and fit width, zoom limits, pan clamping, pages wider or
     taller than the pane, one-cell panes.
   - Click mapping: screen cell to page point and back, at every zoom and pan.
@@ -74,18 +75,24 @@ be tested through a pty. That is slow (30 s for 17 tests) and coarse.
     hyperlink wrapper.
   - Key handling as a state machine: counts, jump history, hints with more than
     26 links, command parsing.
-- [ ] Document tests: rotated pages, named destinations, links to other files,
+- [x] Document tests: rotated pages, named destinations, links to other files,
   encrypted and damaged files, a file replaced while open, search across pages.
-- [ ] More pty tests for what only the full program shows: resize, reload on
-  file change, the pager and return from it, clean terminal state after a crash.
-- [ ] Target: 90% line coverage, measured in CI.
+- [x] More pty tests for what only the full program shows: resize, reload on
+  file change, the pager and return from it, clean terminal state after SIGTERM,
+  the password prompt.
+- [x] Target: 90% line coverage, measured in CI (`fail_under = 90`).
 
 What CI cannot test is Herdr itself. For that:
 
-- [ ] `pdfview --check-terminal`: shows a few image variants and asks y/n after
+- [x] `pdfview --check-terminal`: shows a few image variants and asks y/n after
   each (one-step PNG, upload then place, large image, mouse click, clipboard,
   hyperlink). It saves the answers to a file. Run it after a Herdr update to
   learn which limits have lifted.
+
+Found while writing the tests, and fixed: a file rewritten while open (a LaTeX
+rebuild) broke the next page turn, because PDFium reads lazily. The document is
+now read whole, and a failed reload keeps the open document. Links into other
+files were treated as links to a page of this one; they are skipped now.
 
 ## 3. Speed
 

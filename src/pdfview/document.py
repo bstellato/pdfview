@@ -63,19 +63,27 @@ class Document:
         self.load()
 
     def load(self):
-        self.close()
+        """Open the file, or reopen it after a change. On failure the document already open stays in use."""
         try:
-            self.pdf = pdfium.PdfDocument(self.path, password=self.password)
+            mtime = os.path.getmtime(self.path)
+            # Read it whole: PDFium reads lazily, and a file rewritten underneath an open
+            # document (a LaTeX rebuild) would otherwise fail on the next page turn.
+            with open(self.path, "rb") as f:
+                data = f.read()
+            pdf = pdfium.PdfDocument(data, password=self.password)
         except pdfium.PdfiumError as e:
             if "password" in str(e).lower():
                 raise ValueError(f"{self.path} is password-protected") from e
             raise ValueError(f"cannot open {self.path}: not a readable PDF") from e
         except FileNotFoundError as e:
             raise ValueError(f"no such file: {self.path}") from e
-        self.pages = len(self.pdf)
-        if not self.pages:
+        except OSError as e:
+            raise ValueError(f"cannot read {self.path}: {e.strerror}") from e
+        if not len(pdf):
+            pdf.close()
             raise ValueError(f"{self.path} has no pages")
-        self.mtime = os.path.getmtime(self.path)
+        self.close()
+        self.pdf, self.pages, self.mtime = pdf, len(pdf), mtime
         self._pages, self._text, self._links = {}, {}, {}
 
     def close(self):
@@ -136,13 +144,17 @@ class Document:
             if not raw.FPDFLink_GetAnnotRect(link, box):
                 continue
             rect = self._rect_to_view(n, box.left, box.bottom, box.right, box.top)
-            dest, uri = raw.FPDFLink_GetDest(self.pdf, link), None
+            dest, uri = None, None
             action = raw.FPDFLink_GetAction(link)
-            if not dest and action:
+            if not action:
+                dest = raw.FPDFLink_GetDest(self.pdf, link)
+            else:
                 kind = raw.FPDFAction_GetType(action)
                 if kind == raw.PDFACTION_GOTO:
                     dest = raw.FPDFAction_GetDest(self.pdf, action)
                 elif kind == raw.PDFACTION_URI:
+                    # Links into other files and launch actions are skipped: PDFium would
+                    # hand back their target as if it were a page of this document.
                     size = raw.FPDFAction_GetURIPath(self.pdf, action, None, 0)
                     buf = ctypes.create_string_buffer(size)
                     raw.FPDFAction_GetURIPath(self.pdf, action, buf, size)

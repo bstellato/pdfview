@@ -12,7 +12,7 @@ requires-python = ">=3.11"
 dependencies = ["pypdfium2>=5,<6", "pillow>=10.1"]
 
 [project.scripts]
-pdfview = "pdfview.viewer:main"
+pdfview = "pdfview.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-cov>=6", "ruff>=0.8"]
@@ -41,4 +41,4 @@ sigterm = true
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 75    # measured 80% on 2026-12-15; raise it as the unit tests land (PLAN.md step 2)
+fail_under = 90    # measured 97% on 2026-12-15

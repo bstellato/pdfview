@@ -54,6 +54,27 @@ def test_reload_after_the_file_changes(tmp_path, sample):
     assert doc.pages == 1 and "Only page" in doc.text(1) and not doc.changed()
 
 
+def test_open_document_survives_the_file_being_rewritten(tmp_path, sample):
+    """A LaTeX rebuild replaces the file under us: pages not read yet must still load."""
+    path = tmp_path / "live.pdf"
+    shutil.copy(sample, path)
+    doc = Document(str(path))
+    path.write_bytes(b"garbage while the compiler is writing")
+    assert doc.size(5) == (600, 800) and "Page 5 heading" in doc.text(5)
+    with pytest.raises(ValueError, match="not a readable PDF"):
+        doc.load()
+    assert doc.pages == 5 and "Page 4 heading" in doc.text(4)       # the failed reload changed nothing
+
+
+def test_links_to_other_files_are_skipped(tmp_path):
+    import pdfgen
+    path = tmp_path / "remote.pdf"
+    path.write_bytes(pdfgen.build([dict(links=[((10, 10, 50, 20), ("remote", "other.pdf")),
+                                               ((10, 30, 50, 40), ("page", 2, 0))]), {}]))
+    (link,) = Document(str(path)).links(1)
+    assert link.page == 2
+
+
 def test_changed_survives_a_missing_file(tmp_path, sample):
     path = tmp_path / "gone.pdf"
     shutil.copy(sample, path)
