@@ -62,8 +62,12 @@ paper palettes) and picks the palette from the pane's background.
 ## Development
 
 ```sh
-uv run pytest
+uv run ruff check
+uv run pytest --cov
 ```
+
+CI runs both on Linux and macOS for every pull request, and weekly against the
+newest dependencies.
 
 `tests/test_viewer.py` drives the real program through a pty and reads the
 escape sequences it writes, so it needs no terminal.

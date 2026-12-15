@@ -57,13 +57,13 @@ class Document:
     def links(self, n):
         page = self.page(n)
         out = []
-        for l in page.get_links():
-            r = l["from"]
-            if l.get("uri"):
-                out.append(Link((r.x0, r.y0, r.x1, r.y1), None, None, l["uri"]))
-            elif l.get("page", -1) >= 0:
-                target = l["page"] + 1
-                to, top = l.get("to"), None
+        for item in page.get_links():
+            r = item["from"]
+            if item.get("uri"):
+                out.append(Link((r.x0, r.y0, r.x1, r.y1), None, None, item["uri"]))
+            elif item.get("page", -1) >= 0:
+                target = item["page"] + 1
+                to, top = item.get("to"), None
                 if to is not None:
                     top = max(0.0, min(1.0, to.y / self.size(target)[1]))
                 out.append(Link((r.x0, r.y0, r.x1, r.y1), target, top, None))
@@ -105,14 +105,17 @@ class Document:
         clip_rect = pymupdf.Rect(*clip) & page.rect
         pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip_rect, alpha=False)
         marks = []                                   # (rect in pixels, fill, opacity, label)
-        to_px = lambda r: pymupdf.Rect((r[0] - clip_rect.x0) * scale, (r[1] - clip_rect.y0) * scale,
-                                       (r[2] - clip_rect.x0) * scale, (r[3] - clip_rect.y0) * scale)
+
+        def to_px(r):
+            return pymupdf.Rect((r[0] - clip_rect.x0) * scale, (r[1] - clip_rect.y0) * scale,
+                                (r[2] - clip_rect.x0) * scale, (r[3] - clip_rect.y0) * scale)
+
         if query:
             for r in page.search_for(query, quads=False):
                 marks.append((to_px(r), (1, 0.85, 0.2), 0.4, None))
         if hints:
             links = self.links(n)
-            for link, label in zip(links, hint_labels(len(links))):
+            for link, label in zip(links, hint_labels(len(links)), strict=True):
                 marks.append((to_px(link.rect), (0.35, 0.6, 1), 0.18, label))
         if marks:
             pix = self._overlay(pix, marks, scale)
@@ -128,10 +131,10 @@ class Document:
         page = doc.new_page(width=pix.width, height=pix.height)
         page.insert_image(page.rect, pixmap=pix)
         size = max(9.0, 7.5 * scale)
-        for rect, fill, opacity, label in marks:
+        for rect, fill, opacity, _ in marks:
             if not (rect & page.rect).is_empty:
                 page.draw_rect(rect, color=None, fill=fill, fill_opacity=opacity)
-        for rect, fill, opacity, label in marks:
+        for rect, _, _, label in marks:
             if label is None or (rect & page.rect).is_empty:
                 continue
             w = pymupdf.get_text_length(label, fontname="hebo", fontsize=size) + 0.5 * size

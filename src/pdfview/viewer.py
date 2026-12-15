@@ -65,7 +65,9 @@ def rgb(hexstr):
 
 
 def sgr(fg, bg, bold=False):
-    return "\x1b[0;%s38;2;%d;%d;%d;48;2;%d;%d;%dm" % (("1;" if bold else ""), *rgb(fg), *rgb(bg))
+    r, g, b = rgb(fg)
+    br, bg_, bb = rgb(bg)
+    return f"\x1b[0;{'1;' if bold else ''}38;2;{r};{g};{b};48;2;{br};{bg_};{bb}m"
 
 
 def keys_mode():
@@ -295,7 +297,7 @@ class Viewer:
             if typed in labels:
                 self.hints = None
                 self.follow(links[labels.index(typed)])
-            elif any(l.startswith(typed) for l in labels):
+            elif any(label.startswith(typed) for label in labels):
                 self.hints = typed
             else:
                 self.hints, self.msg = None, f"no link {typed}"

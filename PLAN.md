@@ -11,22 +11,31 @@ they should land. Each step is one pull request with CI green.
    the speed work changes the drawing code that is hardest to check by eye.
 3. **Speed.**
 4. **Table of contents view.**
+5. **Homebrew package.**
 
 ## 1. Continuous integration
 
-- [ ] GitHub Actions workflow on every push and pull request.
-  - Matrix: `ubuntu-latest` and `macos-latest`; Python 3.11 and the newest
-    version PyMuPDF ships wheels for.
-  - Steps: `astral-sh/setup-uv`, `uv sync --locked`, `uv run ruff check`,
-    `uv run pytest`.
+- [x] GitHub Actions workflow (`.github/workflows/ci.yml`) on every push to
+  `main` and every pull request.
+  - Matrix: `ubuntu-latest` and `macos-latest`; Python 3.11 and 3.15 (oldest
+    supported and newest).
+  - Steps: `uv sync --locked`, `uv run ruff check`, `uv run pytest --cov`.
   - The pty tests need no real terminal, so they run on the hosted runners.
-- [ ] Weekly scheduled run with the newest dependencies (`uv sync --upgrade`),
-  so a PyMuPDF release that breaks rendering or links shows up within a week
-  and not at the next edit. GitHub pauses schedules after 60 days without
+    They wait on conditions with a 10 s timeout, not on fixed sleeps.
+- [x] Weekly scheduled run (Mondays) with the newest dependencies
+  (`uv sync --upgrade`), so an upstream release that breaks rendering or links
+  shows up within a week. GitHub pauses schedules after 60 days without
   repository activity; the run's failure email is the signal to look.
-- [ ] Coverage report in the job summary (`pytest-cov`), with a floor that
-  fails the build. Start the floor at the measured value after step 2.
-- [ ] Require the CI check on `main` and work through pull requests.
+- [x] Coverage in the job summary, including the viewer process the pty tests
+  start. Floor at 75% (measured 80%); raise it in step 2.
+- [x] `main` requires the `ci` check; work goes through pull requests. The rule
+  does not bind the repository admin, so an emergency push stays possible.
+
+Found while setting this up: PyMuPDF 2.x (October 2026 on) hard-depends on
+onnxruntime, numpy, and its layout and LLM packages. That is a 257 MB install
+with no Python 3.15 wheels. `pyproject.toml` pins `pymupdf<2`; 1.28.2 has no
+dependencies and all we use. If the 1.x line stops getting fixes, pypdfium2 is
+the fallback (same links, outline, and search on our test document).
 
 ## 2. Unit tests
 
@@ -107,8 +116,31 @@ the measurements below say local time matters.
 - [ ] Unit tests for the outline model (nesting, folding, current section for a
   page) and pty tests for open, move, jump, close.
 
+## 5. Homebrew package
+
+Goal: `brew install pdfview` works on a Mac with nothing else set up.
+
+- [ ] **Releases first.** Tag versions (`v0.2.0`, ...), keep a `CHANGELOG.md`,
+  and let a workflow build the release from the tag. A formula needs a fixed
+  version and checksum to point at.
+- [ ] **Own tap.** A `bstellato/homebrew-tap` repository with a `pdfview`
+  formula: `brew install bstellato/tap/pdfview`. The formula installs into its
+  own Python environment, so it does not depend on `uv` or the user's Python.
+- [ ] **Formula checks in CI.** `brew audit --strict`, `brew install` from the
+  formula, and `brew test` (open a generated PDF, check the first frame) on a
+  macOS runner, on every change to the formula and on every release.
+- [ ] **Automatic bumps.** The release workflow opens a pull request on the tap
+  with the new version and checksum.
+- [ ] **homebrew-core later.** Core asks for a stable release history and a
+  minimum of public interest (stars, forks, watchers), and it builds every
+  dependency from source. Apply once the tool has both; until then the tap is
+  the supported route. The choice of PDF engine matters here: core has formulas
+  for MuPDF and PyMuPDF, but none for PDFium.
+- [ ] Decide whether to publish on PyPI too. The names `pdfview` on PyPI and in
+  Homebrew were both free on 2026-12-15.
+
 ## Later, not planned yet
 
 - Text selection on the page.
 - Two-page and continuous-scroll layouts.
-- A hook in the dotfiles (install step, opener for PDF links agents print).
+- A hook in the dotfiles (Brewfile entry once the tap exists, opener for PDF links agents print).

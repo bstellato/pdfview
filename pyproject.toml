@@ -7,13 +7,16 @@ license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "Bartolomeo Stellato" }]
 requires-python = ">=3.11"
-dependencies = ["pymupdf>=1.24"]
+# PyMuPDF 2.x (October 2026 on) hard-depends on onnxruntime, numpy, and its
+# layout and LLM packages: a 257 MB install that has no Python 3.15 wheels.
+# The 1.x line has no dependencies and everything pdfview uses.
+dependencies = ["pymupdf>=1.24,<2"]
 
 [project.scripts]
 pdfview = "pdfview.viewer:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pytest-cov>=6", "ruff>=0.8"]
 
 [build-system]
 requires = ["hatchling"]
@@ -21,3 +24,22 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["ignore:builtin type .* has no __module__ attribute:DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# Named explicitly, so a ruff upgrade does not change what CI enforces.
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.coverage.run]
+source = ["pdfview"]
+branch = true
+parallel = true
+patch = ["subprocess"]    # the pty tests run the viewer as a child process
+sigterm = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 75    # measured 80% on 2026-12-15; raise it as the unit tests land (PLAN.md step 2)
