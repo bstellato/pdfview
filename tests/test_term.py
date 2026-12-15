@@ -42,6 +42,11 @@ def test_move_clipboard_hyperlink():
     assert term.hyperlink("https://a.b", "text") == "\x1b]8;;https://a.b\x1b\\text\x1b]8;;\x1b\\"
 
 
+def test_title_is_one_clean_sequence():
+    assert term.title("a.pdf \u00b7 3/12") == b"\x1b]2;a.pdf \xc2\xb7 3/12\x1b\\"
+    assert term.title("evil\x1b]2;x\x07\nname") == b"\x1b]2;evil ]2;x  name\x1b\\"     # no way out of the title
+
+
 def test_parse_mouse():
     assert term.parse_mouse("\x1b[<0;43;15M") == term.Mouse(0, 43, 15, True)
     assert term.parse_mouse("\x1b[<0;43;15m") == term.Mouse(0, 43, 15, False)

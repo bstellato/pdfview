@@ -323,6 +323,20 @@ def test_draw_writes_one_frame(f):
     assert out.count(b"\x1b_Ga=T,") == 1 and term.move(41, 1) in out
 
 
+def test_title_names_the_file_and_page_and_is_sent_only_when_it_changes(sample):
+    fake = Fake(Document(sample))
+    fake.v.draw()
+    assert fake.written().startswith(term.title("pdfview sample.pdf \u00b7 1/5"))
+    fake.out.clear()
+    fake.keys("i")
+    fake.v.draw()
+    assert b"\x1b]2;" not in fake.written()           # zoom: same title
+    fake.out.clear()
+    fake.keys("G")
+    fake.v.draw()
+    assert fake.written().startswith(term.title("pdfview sample.pdf \u00b7 5/5"))
+
+
 def test_typing_redraws_only_the_status_line(f):
     f.keys(":")
     f.out.clear()
