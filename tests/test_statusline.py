@@ -64,10 +64,29 @@ def test_url_in_the_message_becomes_a_hyperlink():
     assert plain(out).count(url) == 1 and len(plain(out)) == 120
 
 
-def test_truncated_url_is_not_linked():
-    url = "https://example.org/" + "x" * 200
+def test_long_url_is_shortened_in_the_middle_and_links_to_the_whole_url():
+    url = "https://example.org/" + "x" * 200 + "/end.html"
     out = render(Status(**{**BASE, "text": f"copied {url}", "url": url}), 80)
-    assert "\x1b]8;;" not in out and len(plain(out)) == 80
+    assert f"\x1b]8;;{url}\x1b\\" in out and len(plain(out)) == 80
+    label = re.search(r"\x1b\[4m(.*?)\x1b\[24m", out).group(1)
+    assert label.startswith("https://example.org/") and label.endswith("\u2026xxx/end.html") and len(label) < 60
+
+
+@pytest.mark.parametrize("cols", range(1, 140))
+def test_bar_with_a_long_url_is_exactly_the_pane_width(cols):
+    url = "https://example.org/" + "x" * 90
+    status = Status(**{**BASE, "text": f"copied {url}", "url": url})
+    assert sum(len(t) for _, t in segments(status, cols)) == cols
+    out = render(status, cols)
+    assert len(plain(out)) == cols
+    assert "\x1b]8;;" not in out or f"\x1b]8;;{url}\x1b\\" in out     # a link, when shown, is the whole URL
+
+
+def test_shorten():
+    assert statusline.shorten("abcdef", 6) == "abcdef" and statusline.shorten("abcdef", 2) == "ab"
+    short = statusline.shorten("https://example.org/a/b/c/d/e/f/g/h.pdf", 24)
+    assert short == "https://example\u2026/g/h.pdf" and len(short) == 24
+    assert statusline.shorten("abcdef", 0) == ""
 
 
 def test_helpers():

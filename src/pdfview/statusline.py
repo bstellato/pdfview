@@ -43,8 +43,21 @@ def sgr(fg, bg, bold=False):
     return f"\x1b[0;{'1;' if bold else ''}38;2;{r};{g};{b};48;2;{br};{bg_};{bb}m"
 
 
+def shorten(url, n):
+    """The URL cut in the middle to n characters: the host and the end stay readable."""
+    if len(url) <= n:
+        return url
+    if n < 4:
+        return url[:max(0, n)]
+    tail = min(12, n // 3)
+    return url[:n - 1 - tail] + "\u2026" + url[len(url) - tail:]
+
+
 def segments(s, cols):
-    """The bar as (style, text) pairs: 'a' mode block, 'b' file block, 'c' plain. Exactly cols wide."""
+    """The bar as (style, text) pairs: 'a' mode block, 'b' file block, 'c' plain, 'u' the URL. Exactly cols wide.
+
+    A URL that does not fit is shortened in the middle, never cut off: the 'u' part
+    becomes a hyperlink to the whole URL, and a cut-off one would be opened as it reads."""
     view = f"fit-{'width' if s.fit_width else 'page'} {BAR} {round(s.zoom * 100)}%"
     if s.dark_page:
         view = f"dark {BAR} {view}"
@@ -64,8 +77,15 @@ def segments(s, cols):
         if width(left + right) > cols:
             right = right[1:]                                       # drop the view part first
         over = width(left + right) - cols
-        if over > 0:                                                # then shorten the message
+        before, found, after = left[2][1].partition(s.url) if s.url else (left[2][1], "", "")
+        if found:                                                   # then shorten the URL in the message
+            label = shorten(s.url, len(s.url) - max(0, over))
+            left[2:] = [("c", before), ("u", label), ("c", after)]
+        elif over > 0:                                              # or the message itself
             left[2] = ("c", left[2][1][:max(0, len(left[2][1]) - over)])
+        over = width(left + right) - cols
+        if over > 0:                                                # still too wide: give up on the URL
+            left[2:] = [("c", "".join(t for _, t in left[2:])[:max(0, width(left[2:]) - over)])]
         over = width(left + right) - cols
         if over > 0:                                                # then the file name
             left[1] = ("b", left[1][1][:max(0, len(left[1][1]) - over)])
@@ -80,7 +100,7 @@ def render(s, cols):
               "c": sgr(p["base04"], p["base00"])}
     out = []
     for style, text in segments(s, cols):
-        if style == "c" and s.url and s.url in text:
-            text = text.replace(s.url, term.hyperlink(s.url, f"\x1b[4m{s.url}\x1b[24m"), 1)
+        if style == "u":
+            style, text = "c", term.hyperlink(s.url, f"\x1b[4m{text}\x1b[24m")
         out.append(styles[style] + text)
     return "".join(out) + "\x1b[m"
