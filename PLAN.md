@@ -14,19 +14,27 @@ they should land. Each step is one pull request with CI green.
 
 ## 1. Continuous integration
 
-- [ ] GitHub Actions workflow on every push and pull request.
-  - Matrix: `ubuntu-latest` and `macos-latest`; Python 3.11 and the newest
-    version PyMuPDF ships wheels for.
-  - Steps: `astral-sh/setup-uv`, `uv sync --locked`, `uv run ruff check`,
-    `uv run pytest`.
+- [x] GitHub Actions workflow (`.github/workflows/ci.yml`) on every push to
+  `main` and every pull request.
+  - Matrix: `ubuntu-latest` and `macos-latest`; Python 3.11 and 3.15 (oldest
+    supported and newest).
+  - Steps: `uv sync --locked`, `uv run ruff check`, `uv run pytest --cov`.
   - The pty tests need no real terminal, so they run on the hosted runners.
-- [ ] Weekly scheduled run with the newest dependencies (`uv sync --upgrade`),
-  so a PyMuPDF release that breaks rendering or links shows up within a week
-  and not at the next edit. GitHub pauses schedules after 60 days without
+    They wait on conditions with a 10 s timeout, not on fixed sleeps.
+- [x] Weekly scheduled run (Mondays) with the newest dependencies
+  (`uv sync --upgrade`), so an upstream release that breaks rendering or links
+  shows up within a week. GitHub pauses schedules after 60 days without
   repository activity; the run's failure email is the signal to look.
-- [ ] Coverage report in the job summary (`pytest-cov`), with a floor that
-  fails the build. Start the floor at the measured value after step 2.
-- [ ] Require the CI check on `main` and work through pull requests.
+- [x] Coverage in the job summary, including the viewer process the pty tests
+  start. Floor at 75% (measured 80%); raise it in step 2.
+- [ ] Require the `ci` check on `main` and work through pull requests (set
+  after the first green run).
+
+Found while setting this up: PyMuPDF 2.x (October 2026 on) hard-depends on
+onnxruntime, numpy, and its layout and LLM packages. That is a 257 MB install
+with no Python 3.15 wheels. `pyproject.toml` pins `pymupdf<2`; 1.28.2 has no
+dependencies and all we use. If the 1.x line stops getting fixes, pypdfium2 is
+the fallback (same links, outline, and search on our test document).
 
 ## 2. Unit tests
 

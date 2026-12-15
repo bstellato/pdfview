@@ -55,4 +55,4 @@ def test_dark_page_colors(sample):
 def test_hint_labels():
     assert hint_labels(3) == ["a", "s", "d"]
     many = hint_labels(40)
-    assert len(set(many)) == 40 and {len(l) for l in many} == {2}
+    assert len(set(many)) == 40 and {len(label) for label in many} == {2}
