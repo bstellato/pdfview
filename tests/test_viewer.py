@@ -128,7 +128,7 @@ def click(col, row):
 
 
 def test_starts_and_draws_one_step_png(view):
-    view.expect_output(b"\x1b_Ga=T,f=100,c=60,r=40,C=1,q=2,m=")
+    view.expect_output(b"\x1b_Ga=T,f=100,i=", b",c=60,r=40,C=1,q=2,m=")
     assert b"a=t," not in view.buf and b"a=p," not in view.buf   # Herdr loses upload-then-place
 
 
@@ -202,7 +202,7 @@ def test_missing_file_exits_cleanly(tmp_path):
 def test_resize_redraws_at_the_new_size(view):
     view.mark = len(view.buf)
     view.resize(21, 60)                       # 20 rows of page: the 3:4 page becomes 30x20 cells
-    view.expect_output(b"\x1b_Ga=T,f=100,c=30,r=20,C=1,q=2,m=")
+    view.expect_output(b"\x1b_Ga=T,f=100,i=", b",c=30,r=20,C=1,q=2,m=")
     view.send("n").expect_output(b"\x1b[21;1H")     # the status line moved to the new last row
 
 
@@ -305,3 +305,11 @@ def test_title_names_the_file(view):
     assert b"\x1b[22;2t" in view.buf and b"\x1b]2;pdfview sample.pdf\x1b\\" in view.buf
     view.send("n").expect(" 2:5 ")
     assert b"\x1b]2;" not in view.buf[view.mark:]             # the title does not follow the page
+
+
+def test_next_page_is_sent_ahead_and_then_only_placed(view):
+    view.expect_output(b"\x1b_Ga=t,f=100,i=2,q=2,m=")            # page 2, while page 1 is read
+    view.settle()
+    view.send("n").expect(" 2:5 ").expect_output(b"\x1b_Ga=p,i=2,c=60,r=40,C=1,q=2\x1b\\")
+    turn = view.buf[view.mark:view.buf.index(b"\x1b[?2026l", view.mark)]
+    assert b"\x1b_Ga=T" not in turn and b"\x1b[2J" not in turn and len(turn) < 1500

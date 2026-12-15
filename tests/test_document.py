@@ -66,6 +66,19 @@ def test_open_document_survives_the_file_being_rewritten(tmp_path, sample):
     assert doc.pages == 5 and "Page 4 heading" in doc.text(4)       # the failed reload changed nothing
 
 
+def test_render_size_is_exact_with_two_scales(sample):
+    image = decode(Document(sample).render(1, (1236 / 600, 1599 / 800), FULL))
+    assert image.size == (1236, 1599)
+
+
+def test_pages_without_color_are_sent_as_grayscale(sample):
+    doc = Document(sample)
+    gray = doc.render(4, 1.0, FULL)
+    assert gray[25] == 0 and decode(gray).size == (600, 800)          # byte 25, the PNG color type: grayscale
+    marked = doc.render(4, 1.0, FULL, query="needle")
+    assert marked[25] == 2                                            # RGB: the yellow highlight is color
+
+
 def test_links_to_other_files_are_skipped(tmp_path):
     import pdfgen
     path = tmp_path / "remote.pdf"

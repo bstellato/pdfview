@@ -10,7 +10,8 @@ from pdfview.viewer import Viewer
 class Fake:
     def __init__(self, doc, size=(120, 41), **kw):
         self.out = []
-        self.v = Viewer(doc, write=self.out.append, term_size=lambda: self.size, **kw)
+        self.now = 1000.0                             # the viewer's clock; a test moves it
+        self.v = Viewer(doc, write=self.out.append, term_size=lambda: self.size, clock=lambda: self.now, **kw)
         self.size = size
         self.pages = []                               # what the pager was asked to show
         self.v.show_text = self.pages.append
@@ -316,6 +317,7 @@ def test_search_highlight_is_part_of_the_drawn_image(f):
 
 # --- drawing and terminal replies -----------------------------------------------
 def test_draw_writes_one_frame(f):
+    f.v.screen = None
     f.v.draw()
     out = f.written()
     assert out.startswith(term.SYNC_BEGIN + term.DELETE_IMAGES + term.CLEAR + term.move(1, 31))
@@ -397,7 +399,7 @@ def test_oversized_page_is_rendered_coarser(f, monkeypatch):
     monkeypatch.setattr(f.v.doc, "render", lambda n, scale, *a: scales.append(scale) or real(n, scale, *a))
     png = f.v.render(f.v.layout())
     assert len(scales) > 1 and scales == sorted(scales, reverse=True)
-    assert len(png) <= 9_000 or scales[-1] < 0.4 * scales[0] / 0.7
+    assert len(png) <= 9_000 or scales[-1][0] < 0.4 * scales[0][0] / 0.7
 
 
 def test_unrenderable_page_shows_a_message(f, monkeypatch):
@@ -416,16 +418,18 @@ def test_pixel_cap_limits_the_render_scale(f, monkeypatch):
     real = f.v.doc.render
     monkeypatch.setattr(f.v.doc, "render", lambda n, scale, *a: scales.append(scale) or real(n, scale, *a))
     f.v.render(f.v.layout())
-    assert scales[0] == pytest.approx(0.5)            # 600x800 shown: 120k pixels is half scale
+    assert scales[0] == pytest.approx((0.5, 0.5))     # 600x800 shown: 120k pixels is half scale
 
 
 def test_quality_from_the_environment(monkeypatch):
     monkeypatch.setenv("PDFVIEW_QUALITY", "1.5")
-    assert viewer.quality() == 1.5
-    monkeypatch.setenv("PDFVIEW_QUALITY", "junk")
-    assert viewer.quality() == 2.0
+    assert viewer.quality((41, 18)) == viewer.quality((20, 10)) == 1.5
     monkeypatch.setenv("PDFVIEW_QUALITY", "0")
-    assert viewer.quality() == 0.25
+    assert viewer.quality((20, 10)) == 0.25
+    monkeypatch.setenv("PDFVIEW_QUALITY", "junk")
+    assert viewer.quality((20, 10)) == 2.0
+    monkeypatch.delenv("PDFVIEW_QUALITY")
+    assert viewer.quality((20, 10)) == 2.0 and viewer.quality((41, 18)) == 1.0     # a 2x display: one to one
 
 
 # --- idle work ------------------------------------------------------------------
@@ -452,14 +456,15 @@ def test_idle_reloads_a_changed_file(tmp_path, sample):
     shutil.copy(sample, path)
     fake = Fake(Document(str(path)), page=5)
     fake.v.draw()
-    assert fake.v.idle() is False
+    while fake.v.idle():
+        pass
     path.write_bytes(pdfgen.build([dict(text=[(72, 100, 20, "v2")]), {}]))
     os.utime(path, (time.time() + 5, time.time() + 5))
-    assert fake.v.idle() is True
+    assert fake.v.idle() == "draw"
     assert fake.v.doc.pages == 2 and fake.v.page == 2 and fake.v.msg == "reloaded" and fake.v.cache == {}
     path.write_bytes(b"half written")
     os.utime(path, (time.time() + 9, time.time() + 9))
-    assert fake.v.idle() is False                     # unreadable for now: keep the open document
+    assert fake.v.idle() is None                      # unreadable for now: keep the open document
     assert fake.v.doc.pages == 2 and fake.keys("p") == "draw" and fake.v.page == 1
     fake.v.draw()                                     # and it still renders
     assert b"\x1b_Ga=T" in fake.written()
@@ -467,4 +472,4 @@ def test_idle_reloads_a_changed_file(tmp_path, sample):
 
 def test_reload_key(f):
     f.v.cache["x"] = b""
-    assert f.keys("r") == "status" and f.v.msg == "reloaded" and "x" not in f.v.cache
+    assert f.keys("r") == "draw" and f.v.msg == "reloaded" and "x" not in f.v.cache

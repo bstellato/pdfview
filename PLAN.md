@@ -96,35 +96,33 @@ files were treated as links to a page of this one; they are skipped now.
 
 ## 3. Speed
 
-Measured on one 1855x2400 page: render plus PNG encode takes about 30 ms. The
-rest of a page turn is the image travelling through herdr-core to the app and
-being decoded there. So the work is about sending less and sending earlier,
-not about a faster language. A Rust rewrite is not planned; revisit only if
-the measurements below say local time matters.
+Done on 2026-12-15. Measured through herdr-core with an attached client, 97x40
+cells of 18x41 pixels, on a color document of mixed text and figures:
 
-- [ ] **Measure first.** `PDFVIEW_TRACE=file` logs render, encode, and write
-  time and bytes per draw. A `bench/` script reports the same for three sample
-  documents (text, scanned, figure-heavy). Numbers go into this file.
-- [ ] **Send less.**
-  - Grayscale for pages without color (measured with PDFium: 294 kB instead
-    of 650 kB for a text page, 837 kB instead of 1521 kB for a scan).
-  - PNG row filters and palette PNGs for text pages; our encoder writes
-    unfiltered rows today.
-- [ ] **Show something at once.** Draw the page at half resolution right away
-  (about a quarter of the data) and replace it with the sharp one after a short
-  idle. Holding `n` then never waits for sharp pages nobody reads.
-- [ ] **Drop stale work.** When several keys are queued, draw only the last state.
-- [ ] **Render ahead in the background.** A worker with its own document handle
-  renders the next pages while the current one is read, so the main loop never
-  blocks on rendering. Today this happens in the main loop between key presses.
-- [ ] **Retry upload-ahead.** Sending the next page before it is needed made
-  turns instant, but Herdr showed blank pages for an image uploaded first and
-  placed later. Try the variants with `--check-terminal` (place at once in a
-  hidden one-cell box, no screen clear between upload and place, other delete
-  commands). If one works, enable it only where the check passed.
-- [ ] **Report upstream.** File a herdr-core issue with a minimal script for
-  the three gaps in the README. If the core fixes them, most of this section
-  becomes unnecessary.
+| Step | Before | After |
+|---|---|---|
+| Page turn after a pause | 800 kB | 0.4 kB (the image went out during the pause) |
+| Back to the page before | 800 kB | 0.4 kB |
+| 10 turns, 30 ms apart | 7.9 MB | 3.2 MB |
+| Render and encode, per page | 34 ms | 13 ms |
+
+- [x] **Measure first.** `PDFVIEW_TRACE=file` and `bench/bench.py`.
+- [x] **Send the next page ahead.** The earlier blank pages came from clearing the
+  screen between upload and place, which drops every image. Page turns no longer
+  clear. The core forwards an upload at once and a later `place` is 76 bytes.
+  It does not replay images to a client that attaches later (`hc attach`), so
+  uploads are forgotten when the pane regains focus and after two minutes.
+- [x] **Send less.** One image pixel per display pixel instead of three, rendered
+  to exactly the box so nothing is resampled. Grayscale for pages without color.
+  Row filters made files 10 to 15% larger, so rows stay unfiltered.
+- [x] **Show something at once.** While pages flip by, half resolution; the sharp
+  page follows when the keys rest.
+- [x] **Drop stale work.** Keys that queue up during a draw are handled together,
+  then drawn once.
+- Dropped: rendering in a background worker. At 13 ms per page it would not show.
+- [ ] **Report upstream.** What is left for Herdr: the pane's pixel size is 0x0,
+  images over about 3 MB are dropped, and attached clients get no image replay
+  (check this one in the app first). None of it blocks us now.
 
 ## 4. Table of contents view
 

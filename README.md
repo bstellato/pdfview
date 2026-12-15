@@ -55,9 +55,12 @@ paper palettes) and picks the palette from the pane's background.
 
 ## Known limits
 
-- One transfer per page turn. Uploading the next page ahead of time and showing
-  it later gave blank pages in Herdr, so pdfview only renders ahead, locally.
-- `PDFVIEW_QUALITY=1` halves the render resolution when the link to the app is slow.
+- The first view of a page you jump to still has to travel. The next and previous
+  pages are sent while you read, so turning to them sends nothing.
+- If the screen ever looks wrong, `r` redraws it from scratch. `PDFVIEW_AHEAD=0`
+  turns sending ahead off.
+- `PDFVIEW_QUALITY` sets image pixels per display pixel. The default is 1 on a
+  high-density display, where the page then shows pixel for pixel, and 2 otherwise.
 - No text selection on the page itself; use `t`.
 
 ## Checking a terminal
@@ -90,6 +93,9 @@ output and pane size passed in). `tests/test_keys.py` drives the viewer as a
 state machine. `tests/test_viewer.py` runs the real program in a pty and reads
 the escape sequences it writes. `tests/pdfgen.py` writes the test PDFs by hand,
 so every link, rotation, and outline entry is known. CI fails under 90% coverage.
+
+`bench/bench.py` measures render time and image size. `PDFVIEW_TRACE=file` logs
+every image a session sends.
 
 The roadmap is in [PLAN.md](PLAN.md).
 

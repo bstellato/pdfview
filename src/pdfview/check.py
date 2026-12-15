@@ -4,7 +4,6 @@ CI cannot test a real terminal, least of all Herdr, whose limits shaped this
 viewer. This shows a few things and asks whether they arrived, then saves the
 answers. Run it after a terminal update to learn which limits have lifted.
 """
-import base64
 import datetime
 import fcntl
 import json
@@ -50,21 +49,6 @@ def noise(megabytes):
     """A PNG of about this many megabytes: random pixels do not compress."""
     side = int((megabytes * 1_000_000 / 3) ** 0.5)
     return png_encode(Image.frombytes("RGB", (side, side), os.urandom(side * side * 3)))
-
-
-def _chunks(control, png):
-    data = base64.b64encode(png)
-    parts = [data[i:i + term.CHUNK] for i in range(0, len(data), term.CHUNK)]
-    return b"".join(b"\x1b_G" + (control + b"," if i == 0 else b"") + b"m=%d;" % (i < len(parts) - 1) + part
-                    + b"\x1b\\" for i, part in enumerate(parts))
-
-
-def upload(png, image_id):
-    return _chunks(b"a=t,f=100,i=%d,q=2" % image_id, png)
-
-
-def place(image_id):
-    return b"\x1b_Ga=p,i=%d,c=36,r=12,C=1,q=2\x1b\\" % image_id
 
 
 class Terminal:
@@ -130,19 +114,19 @@ def run(t, sleep=time.sleep):
     r["one_step_png"] = ask(t, QUESTIONS["one_step_png"])
 
     fresh(t, "image, uploaded and then placed at once")
-    t.write(upload(card("B", (166, 189, 145)), 71) + place(71) + b"\r\n" * 13)
+    t.write(term.upload(card("B", (166, 189, 145)), 71) + term.place(71, 36, 12) + b"\r\n" * 13)
     r["upload_then_place"] = ask(t, QUESTIONS["upload_then_place"])
 
     fresh(t, "image, uploaded, placed one second later")
-    t.write(upload(card("C", (216, 190, 135)), 72))
+    t.write(term.upload(card("C", (216, 190, 135)), 72))
     sleep(1.0)
-    t.write(place(72) + b"\r\n" * 13)
+    t.write(term.place(72, 36, 12) + b"\r\n" * 13)
     r["upload_wait_place"] = ask(t, QUESTIONS["upload_wait_place"])
 
     fresh(t, "image, uploaded, screen cleared, then placed")
-    t.write(upload(card("D", (181, 162, 206)), 73) + term.CLEAR + term.move(1, 1))
+    t.write(term.upload(card("D", (181, 162, 206)), 73) + term.CLEAR + term.move(1, 1))
     t.write("pdfview terminal check: image, uploaded, screen cleared, then placed\r\n\r\n")
-    t.write(place(73) + b"\r\n" * 13)
+    t.write(term.place(73, 36, 12) + b"\r\n" * 13)
     r["upload_clear_place"] = ask(t, QUESTIONS["upload_clear_place"])
 
     for megabytes in (2, 5, 12):

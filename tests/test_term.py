@@ -27,8 +27,24 @@ def test_image_chunks_decode_back_to_the_png(size):
     assert first[b"c"] == b"60" and first[b"r"] == b"40"
 
 
-def test_image_uses_only_the_one_step_form():
-    """The Herdr contract: transmit and display together, PNG, cursor kept, no replies."""
+def test_upload_place_and_delete():
+    png = b"x" * 10_000
+    first, payload, flags = decode_image(term.upload(png, 7))
+    assert payload == png and flags[-1] == b"0"
+    assert first == {b"a": b"t", b"f": b"100", b"i": b"7", b"q": b"2", b"m": b"1"}      # sent, not shown
+    assert term.place(7, 60, 40) == b"\x1b_Ga=p,i=7,c=60,r=40,C=1,q=2\x1b\\"
+    assert term.unplace(7) == b"\x1b_Ga=d,d=i,i=7,q=2\x1b\\"           # lower case: the data stays
+    assert term.free(7) == b"\x1b_Ga=d,d=I,i=7,q=2\x1b\\"
+    assert decode_image(term.image(png, 3, 2, 9))[0][b"i"] == b"9"
+
+
+def test_focus_reports_are_events():
+    _, keys, events = feed("a\x1b[I\x1b[Ob")
+    assert keys == ["a", "b"] and events == [("focus", True), ("focus", False)]
+
+
+def test_image_in_one_step():
+    """Transmit and display together, PNG, cursor kept, no replies."""
     first, _, _ = decode_image(term.image(b"x" * 10_000, 3, 2))
     assert first[b"a"] == b"T" and first[b"f"] == b"100" and first[b"C"] == b"1" and first[b"q"] == b"2"
     assert b"i" not in first                                          # no id: nothing to place later
