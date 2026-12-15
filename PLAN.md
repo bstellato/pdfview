@@ -136,8 +136,8 @@ Goal: `brew install pdfview` works on a Mac with nothing else set up.
   dependency from source. Apply once the tool has both; until then the tap is
   the supported route. The choice of PDF engine matters here: core has formulas
   for MuPDF and PyMuPDF, but none for PDFium.
-- [ ] Decide whether to publish on PyPI too. The name `pdfview` there needs
-  checking first.
+- [ ] Decide whether to publish on PyPI too. The names `pdfview` on PyPI and in
+  Homebrew were both free on 2026-12-15.
 
 ## Later, not planned yet
 
