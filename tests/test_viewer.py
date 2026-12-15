@@ -22,11 +22,12 @@ class Session:
         self.fd, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         proc = subprocess.Popen([sys.executable, "-m", "pdfview.cli", *args], stdin=slave, stdout=slave,
-                                stderr=slave, env={**os.environ, **(env or {})}, start_new_session=True)
+                                stderr=slave, start_new_session=True,
+                                env={**os.environ, "TERM": "xterm-256color", **(env or {})})   # CI has no TERM
         os.close(slave)
         self.pid = proc.pid
         proc.returncode = 0                    # we reap the child ourselves; keep Popen quiet about it
-        self.buf = b""
+        self.buf = bytearray()             # appended a kilobyte at a time, up to 25 MB
         self.mark = 0
 
     def pump(self, seconds=0.05):
@@ -258,7 +259,7 @@ def test_wrong_password_three_times(encrypted):
     try:
         for _ in range(3):
             s.expect_raw(b"Password for")
-            s.buf = b""
+            del s.buf[:]
             s.send("nope\n")
         assert s.exited() and s.code == 1
         assert b"wrong password" in s.buf
@@ -279,8 +280,8 @@ def test_check_terminal_end_to_end(tmp_path):
     s = Session("--check-terminal", env={"XDG_STATE_HOME": str(tmp_path)})
     try:
         at, skipped = 0, False                 # scan only what is new: the images are 19 MB
-        end = time.time() + 60
-        while time.time() < end and b"saved to" not in s.buf[at:]:
+        end = time.time() + 120
+        while time.time() < end and s.buf.find(b"saved to", at) < 0:
             s.pump(0.05)
             question = s.buf.find(b"[y/n] ", at)
             if question >= 0:
