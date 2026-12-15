@@ -13,7 +13,7 @@ class FakeTerminal:
     def __init__(self, answers="y", replies=True, click=True, pixels=(1200, 800)):
         self.out, self.queue = b"", ""
         self.answers, self.replies, self.click, self.pixels = answers, replies, click, pixels
-        self.asked = 0
+        self.asked, self.stray = 0, ""
 
     def write(self, data):
         data = data if isinstance(data, bytes) else data.encode()
@@ -25,6 +25,8 @@ class FakeTerminal:
                 self.queue += "\x1b[6;20;10t"
             if b"\x1b]11;?" in data:
                 self.queue += "\x1b]11;rgb:1717/1919/1d1d\x1b\\"
+        if b"Click anywhere" in data:
+            self.queue += self.stray
         if b"[y/n]" in data:
             self.queue += self.answers[min(self.asked, len(self.answers) - 1)]
             self.asked += 1
@@ -61,6 +63,12 @@ def test_a_terminal_like_herdr_today():
         (True, True, False, False)
     assert (r["image_2mb"], r["image_5mb"], r["image_12mb"]) == (True, False, False)
     assert r["mouse_click"] is False              # a key press skips the step
+
+
+def test_a_stray_enter_does_not_skip_the_mouse_step():
+    t = FakeTerminal()
+    t.stray = "\r"                                # typed after answering the question before
+    assert check.run(t, sleep=lambda s: None)["mouse_click"] is True
 
 
 def test_it_sends_each_image_form():

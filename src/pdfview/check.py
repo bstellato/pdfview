@@ -152,6 +152,8 @@ def run(t, sleep=time.sleep):
 
     fresh(t, "mouse")
     t.write("Click anywhere in this pane. Press any key to skip.\r\n")
+    while t.read(0.2):                            # an Enter typed after the last answer must not skip this step
+        pass
     t.write(term.MOUSE_ON)
     end, buf, r["mouse_click"] = time.time() + 20, "", False
     while time.time() < end and not r["mouse_click"]:
