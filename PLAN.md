@@ -1,0 +1,114 @@
+# Development plan
+
+Status on 2026-12-15: version 0.1.0 pages, zooms, searches, and follows links.
+It has 17 tests and no CI. This plan covers four pieces of work, in the order
+they should land. Each step is one pull request with CI green.
+
+## Order and reasons
+
+1. **Continuous integration.** First, so every later step is checked.
+2. **Unit tests, with the refactor they need.** Before the speed work, because
+   the speed work changes the drawing code that is hardest to check by eye.
+3. **Speed.**
+4. **Table of contents view.**
+
+## 1. Continuous integration
+
+- [ ] GitHub Actions workflow on every push and pull request.
+  - Matrix: `ubuntu-latest` and `macos-latest`; Python 3.11 and the newest
+    version PyMuPDF ships wheels for.
+  - Steps: `astral-sh/setup-uv`, `uv sync --locked`, `uv run ruff check`,
+    `uv run pytest`.
+  - The pty tests need no real terminal, so they run on the hosted runners.
+- [ ] Weekly scheduled run with the newest dependencies (`uv sync --upgrade`),
+  so a PyMuPDF release that breaks rendering or links shows up within a week
+  and not at the next edit. GitHub pauses schedules after 60 days without
+  repository activity; the run's failure email is the signal to look.
+- [ ] Coverage report in the job summary (`pytest-cov`), with a floor that
+  fails the build. Start the floor at the measured value after step 2.
+- [ ] Require the CI check on `main` and work through pull requests.
+
+## 2. Unit tests
+
+Today most logic sits inside `Viewer`, next to the terminal I/O, so it can only
+be tested through a pty. That is slow (30 s for 17 tests) and coarse.
+
+- [ ] Split the pure logic out of `Viewer`, with no behavior change:
+  - `layout.py`: pane size, cell size, page size, zoom, pan in; box and clip out.
+  - `term.py`: kitty image framing, reply parsing, key tokenizing, mouse events.
+  - `statusline.py`: bar text and colors from a plain state record.
+  - `Viewer` keeps state, key handling, and the event loop.
+- [ ] Unit tests on those modules (fast, no pty):
+  - Layout: fit page and fit width, zoom limits, pan clamping, pages wider or
+    taller than the pane, one-cell panes.
+  - Click mapping: screen cell to page point and back, at every zoom and pan.
+  - Image framing: 4096-byte chunks, `m=1`/`m=0` flags, and that the chunks
+    decode back to the same PNG. Only the one-step `a=T` form may appear; that
+    is the Herdr compatibility contract and gets its own test.
+  - Size guard: a page over the 2.5 MB limit is rendered coarser.
+  - Reply parsing: cell size, colors, theme change, also mixed with key presses
+    in one read and split across two reads.
+  - Status bar: every mode, truncation at narrow widths, both palettes, the
+    hyperlink wrapper.
+  - Key handling as a state machine: counts, jump history, hints with more than
+    26 links, command parsing.
+- [ ] Document tests: rotated pages, named destinations, links to other files,
+  encrypted and damaged files, a file replaced while open, search across pages.
+- [ ] More pty tests for what only the full program shows: resize, reload on
+  file change, the pager and return from it, clean terminal state after a crash.
+- [ ] Target: 90% line coverage, measured in CI.
+
+What CI cannot test is Herdr itself. For that:
+
+- [ ] `pdfview --check-terminal`: shows a few image variants and asks y/n after
+  each (one-step PNG, upload then place, large image, mouse click, clipboard,
+  hyperlink). It saves the answers to a file. Run it after a Herdr update to
+  learn which limits have lifted.
+
+## 3. Speed
+
+Measured on one 1855x2400 page: render plus PNG encode takes about 40 ms. The
+rest of a page turn is the image travelling through herdr-core to the app and
+being decoded there. So the work is about sending less and sending earlier,
+not about a faster language. A Rust rewrite is not planned; revisit only if
+the measurements below say local time matters.
+
+- [ ] **Measure first.** `PDFVIEW_TRACE=file` logs render, encode, and write
+  time and bytes per draw. A `bench/` script reports the same for three sample
+  documents (text, scanned, figure-heavy). Numbers go into this file.
+- [ ] **Send less.**
+  - Grayscale for pages without color (measured: 254 kB instead of 457 kB).
+  - Stronger PNG settings where they pay off; check palette PNGs for text pages.
+- [ ] **Show something at once.** Draw the page at half resolution right away
+  (about a quarter of the data) and replace it with the sharp one after a short
+  idle. Holding `n` then never waits for sharp pages nobody reads.
+- [ ] **Drop stale work.** When several keys are queued, draw only the last state.
+- [ ] **Render ahead in the background.** A worker with its own document handle
+  renders the next pages while the current one is read, so the main loop never
+  blocks on rendering. Today this happens in the main loop between key presses.
+- [ ] **Retry upload-ahead.** Sending the next page before it is needed made
+  turns instant, but Herdr showed blank pages for an image uploaded first and
+  placed later. Try the variants with `--check-terminal` (place at once in a
+  hidden one-cell box, no screen clear between upload and place, other delete
+  commands). If one works, enable it only where the check passed.
+- [ ] **Report upstream.** File a herdr-core issue with a minimal script for
+  the three gaps in the README. If the core fixes them, most of this section
+  becomes unnecessary.
+
+## 4. Table of contents view
+
+- [ ] `o` or `:toc` opens the outline as a full-pane text list, drawn with
+  plain text so it is instant.
+  - `j`/`k` move, `Enter` jumps (and records the jump for `Ctrl-o`),
+    `h`/`l` fold and unfold a level, `/` filters, `q` or `Esc` closes.
+  - Opens with the current section selected.
+- [ ] The status bar shows the current section title in its middle part.
+- [ ] Documents without an outline get a clear message.
+- [ ] Unit tests for the outline model (nesting, folding, current section for a
+  page) and pty tests for open, move, jump, close.
+
+## Later, not planned yet
+
+- Text selection on the page.
+- Two-page and continuous-scroll layouts.
+- A hook in the dotfiles (install step, opener for PDF links agents print).

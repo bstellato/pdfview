@@ -19,11 +19,11 @@ every page as one compressed PNG (0.2 to 1.5 MB), and keeps each image under
 ## Install
 
 ```sh
-uv tool install -e ~/work/tools/pdfview    # puts `pdfview` on the PATH
+uv tool install git+https://github.com/bstellato/pdfview    # puts `pdfview` on the PATH
 pdfview paper.pdf [page]
 ```
 
-Or, from the checkout, `uv run pdfview paper.pdf`.
+From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 
 ## Keys
 
@@ -68,5 +68,9 @@ uv run pytest
 `tests/test_viewer.py` drives the real program through a pty and reads the
 escape sequences it writes, so it needs no terminal.
 
-PyMuPDF is licensed under the AGPL. This repository is private; publishing it
-would mean releasing it under the AGPL too.
+The roadmap is in [PLAN.md](PLAN.md).
+
+## License
+
+AGPL-3.0-or-later, see [LICENSE](LICENSE). pdfview builds on PyMuPDF, which is
+licensed under the AGPL.
