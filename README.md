@@ -70,11 +70,15 @@ CI runs both on Linux and macOS for every pull request, and weekly against the
 newest dependencies.
 
 `tests/test_viewer.py` drives the real program through a pty and reads the
-escape sequences it writes, so it needs no terminal.
+escape sequences it writes, so it needs no terminal. `tests/pdfgen.py` writes
+the test PDFs by hand, so every link, rotation, and outline entry is known.
 
 The roadmap is in [PLAN.md](PLAN.md).
 
 ## License
 
-AGPL-3.0-or-later, see [LICENSE](LICENSE). pdfview builds on PyMuPDF, which is
-licensed under the AGPL.
+AGPL-3.0-or-later, see [LICENSE](LICENSE).
+
+pdfview renders with [PDFium](https://pdfium.googlesource.com/pdfium/) through
+[pypdfium2](https://github.com/pypdfium2-team/pypdfium2) and draws with
+[Pillow](https://python-pillow.org); both are permissively licensed.

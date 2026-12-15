@@ -1,18 +1,37 @@
-"""The PDF side: pages, rendering, links, and text, on top of PyMuPDF."""
+"""The PDF side: pages, rendering, links, outline, and text, on top of PDFium.
+
+All geometry handed out by this module is in *view space*: points, origin at
+the top left, the page as it is displayed (rotation applied). PDFium itself
+works in page space (origin bottom left, unrotated); the conversion lives here.
+"""
+import ctypes
 import os
+import struct
+import zlib
 from dataclasses import dataclass
 
-import pymupdf
+import pypdfium2 as pdfium
+import pypdfium2.raw as raw
+from PIL import ImageDraw, ImageFont
 
 HINT_KEYS = "asdfghjklqwertyuiopzxcvbnm"
+HIGHLIGHT = (255, 217, 51)
+LINK_TINT = (89, 153, 255)
 
 
 @dataclass(frozen=True)
 class Link:
-    rect: tuple            # x0, y0, x1, y1 in page points, origin top left
+    rect: tuple            # x0, y0, x1, y1 in view space
     page: int | None       # target page, 1-based, for links inside the document
     top: float | None      # target height on that page, as a fraction from the top
     uri: str | None        # target for links that leave the document
+
+
+@dataclass(frozen=True)
+class Heading:
+    level: int             # 1 for top-level entries
+    title: str
+    page: int | None       # 1-based; None when the entry has no page target
 
 
 def hint_labels(n):
@@ -22,20 +41,50 @@ def hint_labels(n):
     return [a + b for a in HINT_KEYS for b in HINT_KEYS][:n]
 
 
+def png_encode(image):
+    """A Pillow RGB or L image as PNG bytes. Plain zlib: as small as Pillow's encoder here, and faster."""
+    w, h = image.size
+    channels = len(image.getbands())
+    pixels, stride = image.tobytes(), w * channels
+    raw_rows = b"".join(b"\x00" + pixels[i:i + stride] for i in range(0, len(pixels), stride))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", w, h, 8, 2 if channels == 3 else 0, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(raw_rows, 3)) + chunk(b"IEND", b""))
+
+
 class Document:
-    def __init__(self, path):
-        self.path = path
+    def __init__(self, path, password=None):
+        self.path, self.password = path, password
+        self.pdf = None
         self.load()
 
     def load(self):
-        self.doc = pymupdf.open(self.path)
-        if self.doc.needs_pass:
-            raise ValueError(f"{self.path} is password-protected")
-        self.pages = len(self.doc)
+        self.close()
+        try:
+            self.pdf = pdfium.PdfDocument(self.path, password=self.password)
+        except pdfium.PdfiumError as e:
+            if "password" in str(e).lower():
+                raise ValueError(f"{self.path} is password-protected") from e
+            raise ValueError(f"cannot open {self.path}: not a readable PDF") from e
+        except FileNotFoundError as e:
+            raise ValueError(f"no such file: {self.path}") from e
+        self.pages = len(self.pdf)
         if not self.pages:
             raise ValueError(f"{self.path} has no pages")
         self.mtime = os.path.getmtime(self.path)
-        self._flat = set()
+        self._pages, self._text, self._links = {}, {}, {}
+
+    def close(self):
+        if self.pdf is not None:
+            for cache in (self._text, self._pages):
+                for obj in cache.values():
+                    obj.close()
+            self.pdf.close()
+            self.pdf = None
 
     def changed(self):
         try:
@@ -43,35 +92,81 @@ class Document:
         except OSError:
             return False
 
+    # --- pages and geometry -------------------------------------------------
     def page(self, n):
-        page = self.doc[n - 1]
-        if n not in self._flat:          # bake rotation in, so all geometry is in one space
-            page.remove_rotation()
-            self._flat.add(n)
-        return page
+        if n not in self._pages:
+            self._pages[n] = self.pdf[n - 1]
+        return self._pages[n]
+
+    def textpage(self, n):
+        if n not in self._text:
+            self._text[n] = self.page(n).get_textpage()
+        return self._text[n]
 
     def size(self, n):
-        r = self.page(n).rect
-        return r.width, r.height
+        """Width and height of the page as displayed, in points."""
+        return self.page(n).get_size()
 
+    def _to_view(self, n, x, y):
+        """Page space (PDFium) -> view space.
+
+        PDFium converts to a device of whole pixels and applies rotation and the
+        y flip on the way. A device of 1000 pixels per point keeps the precision."""
+        w, h = self.size(n)
+        k = 1000
+        dx, dy = ctypes.c_int(), ctypes.c_int()
+        raw.FPDF_PageToDevice(self.page(n), 0, 0, round(w * k), round(h * k), 0, x, y, dx, dy)
+        return dx.value / k, dy.value / k
+
+    def _rect_to_view(self, n, left, bottom, right, top):
+        (xa, ya), (xb, yb) = self._to_view(n, left, bottom), self._to_view(n, right, top)
+        return min(xa, xb), min(ya, yb), max(xa, xb), max(ya, yb)
+
+    # --- links ----------------------------------------------------------------
     def links(self, n):
-        page = self.page(n)
-        out = []
-        for item in page.get_links():
-            r = item["from"]
-            if item.get("uri"):
-                out.append(Link((r.x0, r.y0, r.x1, r.y1), None, None, item["uri"]))
-            elif item.get("page", -1) >= 0:
-                target = item["page"] + 1
-                to, top = item.get("to"), None
-                if to is not None:
-                    top = max(0.0, min(1.0, to.y / self.size(target)[1]))
-                out.append(Link((r.x0, r.y0, r.x1, r.y1), target, top, None))
+        if n not in self._links:
+            self._links[n] = self._read_links(n)
+        return self._links[n]
+
+    def _read_links(self, n):
+        page, out = self.page(n), []
+        pos, link = ctypes.c_int(0), raw.FPDF_LINK()
+        while raw.FPDFLink_Enumerate(page, pos, link):
+            box = raw.FS_RECTF()
+            if not raw.FPDFLink_GetAnnotRect(link, box):
+                continue
+            rect = self._rect_to_view(n, box.left, box.bottom, box.right, box.top)
+            dest, uri = raw.FPDFLink_GetDest(self.pdf, link), None
+            action = raw.FPDFLink_GetAction(link)
+            if not dest and action:
+                kind = raw.FPDFAction_GetType(action)
+                if kind == raw.PDFACTION_GOTO:
+                    dest = raw.FPDFAction_GetDest(self.pdf, action)
+                elif kind == raw.PDFACTION_URI:
+                    size = raw.FPDFAction_GetURIPath(self.pdf, action, None, 0)
+                    buf = ctypes.create_string_buffer(size)
+                    raw.FPDFAction_GetURIPath(self.pdf, action, buf, size)
+                    uri = buf.value.decode("utf-8", errors="replace")
+            if dest:
+                target = raw.FPDFDest_GetDestPageIndex(self.pdf, dest) + 1
+                if 1 <= target <= self.pages:
+                    out.append(Link(rect, target, self._dest_top(target, dest), None))
+            elif uri:
+                out.append(Link(rect, None, None, uri))
         out.sort(key=lambda k: (round(k.rect[1]), k.rect[0]))
         return out
 
+    def _dest_top(self, target, dest):
+        """Where on the target page a destination points, as a fraction from the top."""
+        has_x, has_y, has_zoom = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        x, y, zoom = raw.FS_FLOAT(), raw.FS_FLOAT(), raw.FS_FLOAT()
+        if not raw.FPDFDest_GetLocationInPage(dest, has_x, has_y, has_zoom, x, y, zoom) or not has_y.value:
+            return None
+        _, vy = self._to_view(target, x.value if has_x.value else 0.0, y.value)
+        return max(0.0, min(1.0, vy / self.size(target)[1]))
+
     def link_at(self, n, x, y, slack=0.0):
-        """The link under a point (page points), or the nearest one within slack."""
+        """The link under a point (view space), or the nearest one within slack."""
         best, best_d = None, None
         for link in self.links(n):
             x0, y0, x1, y1 = link.rect
@@ -80,68 +175,87 @@ class Document:
                 best, best_d = link, d
         return best
 
-    def text(self, n):
-        return self.page(n).get_text()
+    # --- outline --------------------------------------------------------------
+    def outline(self):
+        out = []
+        for item in self.pdf.get_toc():
+            dest = item.get_dest()
+            index = dest.get_index() if dest else None
+            page = index + 1 if index is not None and 0 <= index < self.pages else None
+            out.append(Heading(item.level + 1, item.get_title(), page))
+        return out
 
-    def text_layout(self, n):
-        return self.page(n).get_text("text", sort=True)
+    # --- text -------------------------------------------------------------------
+    def text(self, n):
+        return self.textpage(n).get_text_bounded()
+
+    def matches(self, n, query):
+        """Rectangles (view space) of every match of query on a page, case ignored."""
+        if not query:
+            return []
+        textpage, out = self.textpage(n), []
+        searcher = textpage.search(query, match_case=False)
+        try:
+            while (hit := searcher.get_next()) is not None:
+                index, count = hit
+                for k in range(textpage.count_rects(index, count)):
+                    out.append(self._rect_to_view(n, *textpage.get_rect(k)))
+        finally:
+            searcher.close()
+        return out
 
     def find(self, query, start):
         """First page at or after start (wrapping) that contains query, or None."""
         for k in range(self.pages):
             n = (start - 1 + k) % self.pages + 1
-            if self.page(n).search_for(query, quads=False):
+            if self.matches(n, query):
                 return n
         return None
 
+    # --- rendering ------------------------------------------------------------
     def render(self, n, scale, clip, colors=None, query="", hints=False):
         """PNG bytes of a page region.
 
-        scale: pixels per page point. clip: x0, y0, x1, y1 in page points.
+        scale: pixels per point. clip: x0, y0, x1, y1 in view space.
         colors: (paper, ink) RGB tuples to recolor white and black, or None.
         query: text whose matches are highlighted. hints: draw link labels.
         """
-        page = self.page(n)
-        clip_rect = pymupdf.Rect(*clip) & page.rect
-        pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip_rect, alpha=False)
-        marks = []                                   # (rect in pixels, fill, opacity, label)
+        w, h = self.size(n)
+        x0, y0 = max(0.0, clip[0]), max(0.0, clip[1])
+        x1, y1 = min(w, clip[2]), min(h, clip[3])
+        bitmap = self.page(n).render(scale=scale, crop=(x0, h - y1, w - x1, y0), rev_byteorder=True)
+        image = bitmap.to_pil().convert("RGB")
 
         def to_px(r):
-            return pymupdf.Rect((r[0] - clip_rect.x0) * scale, (r[1] - clip_rect.y0) * scale,
-                                (r[2] - clip_rect.x0) * scale, (r[3] - clip_rect.y0) * scale)
+            return ((r[0] - x0) * scale, (r[1] - y0) * scale, (r[2] - x0) * scale, (r[3] - y0) * scale)
 
-        if query:
-            for r in page.search_for(query, quads=False):
-                marks.append((to_px(r), (1, 0.85, 0.2), 0.4, None))
+        marks = [(to_px(r), HIGHLIGHT, 0.4, None) for r in self.matches(n, query)]
         if hints:
             links = self.links(n)
-            for link, label in zip(links, hint_labels(len(links)), strict=True):
-                marks.append((to_px(link.rect), (0.35, 0.6, 1), 0.18, label))
+            marks += [(to_px(link.rect), LINK_TINT, 0.18, label)
+                      for link, label in zip(links, hint_labels(len(links)), strict=True)]
         if marks:
-            pix = self._overlay(pix, marks, scale)
+            self._overlay(image, marks, scale)
         if colors:
             paper, ink = colors
-            pix.tint_with((ink[0] << 16) | (ink[1] << 8) | ink[2], (paper[0] << 16) | (paper[1] << 8) | paper[2])
-        return pix.tobytes("png")
+            image = image.point([round(ink[c] + (paper[c] - ink[c]) * v / 255) for c in range(3) for v in range(256)])
+        return png_encode(image)
 
     @staticmethod
-    def _overlay(pix, marks, scale):
-        """Draw highlight boxes and hint labels on top of a rendered pixmap."""
-        doc = pymupdf.open()
-        page = doc.new_page(width=pix.width, height=pix.height)
-        page.insert_image(page.rect, pixmap=pix)
-        size = max(9.0, 7.5 * scale)
+    def _overlay(image, marks, scale):
+        """Draw highlight boxes and hint labels onto a rendered page, in place."""
+        draw = ImageDraw.Draw(image, "RGBA")
         for rect, fill, opacity, _ in marks:
-            if not (rect & page.rect).is_empty:
-                page.draw_rect(rect, color=None, fill=fill, fill_opacity=opacity)
+            draw.rectangle(rect, fill=(*fill, round(255 * opacity)))
+        size = max(9.0, 7.5 * scale)
+        font = ImageFont.load_default(size=size)
         for rect, _, _, label in marks:
-            if label is None or (rect & page.rect).is_empty:
+            if label is None:
                 continue
-            w = pymupdf.get_text_length(label, fontname="hebo", fontsize=size) + 0.5 * size
-            x = max(0.0, rect.x0 - w)                 # left of the link, not over its text
-            y = max(0.0, (rect.y0 + rect.y1) / 2 - 0.625 * size)
-            box = pymupdf.Rect(x, y, x + w, y + 1.25 * size)
-            page.draw_rect(box, color=(0.2, 0.2, 0.2), fill=(1, 0.85, 0.2), width=max(0.5, scale / 3))
-            page.insert_text((box.x0 + 0.25 * size, box.y1 - 0.3 * size), label,
-                             fontname="hebo", fontsize=size, color=(0, 0, 0))
-        return page.get_pixmap(alpha=False)
+            tw = draw.textlength(label, font=font)
+            bw, bh = tw + 0.5 * size, 1.25 * size
+            x = max(0.0, rect[0] - bw)                 # left of the link, not over its text
+            y = max(0.0, (rect[1] + rect[3]) / 2 - bh / 2)
+            draw.rectangle((x, y, x + bw, y + bh), fill=(*HIGHLIGHT, 255), outline=(50, 50, 50, 255),
+                           width=max(1, round(scale / 3)))
+            draw.text((x + bw / 2, y + bh / 2), label, fill=(0, 0, 0, 255), font=font, anchor="mm")
