@@ -174,8 +174,8 @@ def test_hints(view):
 
 
 def test_wheel_scrolls_pages(view):
-    view.send("\x1b[<65;40;20M").expect(" 2:5 ")
-    view.send("\x1b[<64;40;20M").expect(" 1:5 ")
+    view.send("\x1b[<65;40;20M" * 4).expect(" 2:5 ")
+    view.send("\x1b[<64;40;20M" * 4).expect(" 1:5 ")
 
 
 def test_command_line_and_search(view):

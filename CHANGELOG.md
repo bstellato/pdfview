@@ -3,6 +3,10 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
+## Unreleased
+
+- The mouse wheel and the trackpad scroll three rows at a time instead of a quarter of the page, and a swipe no longer skips pages.
+
 ## 0.3.1 (2026-12-16)
 
 - Messages, copied links, and what you type now show in a row of their own below the bar, as in Neovim. The bar always names the section, and it lines up with Neovim's in a pane next to it.

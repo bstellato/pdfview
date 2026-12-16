@@ -10,7 +10,7 @@ typing go in the row below it, as in nvim.
   <count> g / Enter    go to page         g / G         first / last page
   + i                  zoom in            - o           zoom out
   w                    fit width / page   0             reset zoom
-  h j k l / arrows     pan (j/k turn the page at the edge); the wheel scrolls
+  h j k l / arrows     pan (j/k turn the page at the edge); the wheel scrolls a few rows
   click                follow a link      f             label the links, type a label
   double-click         open the LaTeX source of this spot in the editor (SyncTeX)
   Cmd-click            open a web link (Ctrl-click in some terminals)
@@ -52,6 +52,7 @@ from .document import hint_labels
 MAX_PNG = 2_500_000   # Herdr drops images somewhere between 3 and 8 MB
 MAX_PIXELS = 6_000_000
 ZOOM_STEP = 1.25
+WHEEL_ROWS = 3        # rows per wheel event, as in Neovim
 CACHE_SIZE = 40
 HELD_BYTES = MAX_PNG  # images kept in the terminal, together: Herdr lost earlier ones after a large one
 HELD_SECONDS = 120    # do not count on older ones: the app may have reconnected, and they are not sent again
@@ -138,6 +139,7 @@ class Viewer:
         self.in_contents = False         # it is on screen instead of the page
         self.rows = None                 # what each line of it shows; None: the page is on screen
         self.picked = None               # the heading last jumped to
+        self.pull = 0                    # rows the wheel went past the edge of the page: < 0 upwards
         self.hit = None                  # (page, index) of the match last gone to
         self.mark = None                 # (page, box) of the source line an editor asked for
         self.mailbox = None              # where editors ask, while the viewer runs
@@ -562,6 +564,24 @@ class Viewer:
             self.msg = f"copied {link.uri}"
             self.write(term.clipboard(link.uri))
 
+    def wheel(self, way):
+        """One wheel event, down (1) or up (-1): a few rows.
+
+        At the edge of the page, it takes a quarter of the pane to turn it: a swipe on a trackpad
+        is many events, and would skip pages otherwise."""
+        self.hints, self.count = None, ""
+        lay = self.layout()
+        if (self.oy < lay.max_oy - 1e-6) if way > 0 else (self.oy > 1e-6):
+            self.pull = 0
+            self.oy += way * WHEEL_ROWS * lay.cell_h / lay.full_h
+            self.layout()                             # clamp the pan
+            return
+        self.pull = way * WHEEL_ROWS + (self.pull if self.pull * way > 0 else 0)
+        if abs(self.pull) >= lay.rows / 4:
+            self.pull = 0
+            self.goto(self.page + way, top=0.0 if way > 0 else 1.0)
+            self.layout()
+
     def click(self, mouse):
         """A click follows a link; a double-click beside links opens the source."""
         before, self.clicked = self.clicked, None
@@ -719,11 +739,11 @@ class Viewer:
             return self.contents_key(k, mouse)
         if mouse:
             if mouse.button in (64, 65):
-                k = "k" if mouse.button == 64 else "j"     # wheel
-            else:
-                if mouse.button == 0 and not mouse.press and self.hints is None:
-                    self.click(mouse)                      # act on release of the left button
-                return True
+                self.wheel(-1 if mouse.button == 64 else 1)
+            elif mouse.button == 0 and not mouse.press and self.hints is None:
+                self.click(mouse)                          # act on release of the left button
+            return True
+        self.pull = 0
         if self.hints is not None:
             return self.hint_key(k)
         if k.isdigit() and (self.count or k != "0"):

@@ -125,11 +125,46 @@ def test_j_and_k_scroll_then_turn_the_page(f):
     assert f.v.oy == pytest.approx(0.25)
 
 
-def test_wheel_is_j_and_k(f):
-    f.keys("\x1b[<65;10;10M")
-    assert f.v.page == 2
-    f.keys("\x1b[<64;10;10M")
+DOWN, UP = "\x1b[<65;10;10M", "\x1b[<64;10;10M"
+
+
+def test_wheel_scrolls_three_rows(f):
+    f.keys("w", DOWN)
+    assert f.v.oy * f.v.layout().full_h == pytest.approx(3 * 20)      # three rows of 20 pixels
+    f.keys(DOWN, UP, UP)
+    assert f.v.page == 1 and f.v.oy == pytest.approx(0)
+
+
+def test_wheel_turns_the_page_after_a_quarter_of_the_pane(f):
+    f.keys(DOWN, DOWN, DOWN)                           # the whole page shows: nothing to scroll
     assert f.v.page == 1
+    f.keys(DOWN)                                       # 12 rows; the pane has 40
+    assert f.v.page == 2
+    f.keys(*[DOWN] * 4)
+    assert f.v.page == 3
+    f.keys(UP, UP, UP, DOWN, UP, UP, UP)               # a change of direction starts over
+    assert f.v.page == 3
+    f.keys("h", UP, UP, UP)                            # and so does a key
+    assert f.v.page == 3 and f.keys(UP) == "draw" and f.v.page == 2
+
+
+def test_wheel_goes_on_where_the_next_page_meets(f):
+    f.keys("w", *[DOWN] * 24)                          # 14 to the end of the page, 4 to turn it, 6 more
+    assert f.v.page == 2 and f.v.oy == pytest.approx(6 * 60 / 1600)
+    f.keys("n", *[UP] * 4)
+    assert f.v.page == 2 and f.v.oy == pytest.approx(f.v.layout().max_oy)
+
+
+def test_wheel_stops_at_both_ends(f):
+    f.keys(*[UP] * 9)
+    assert f.v.page == 1
+    f.keys("G", *[DOWN] * 9)
+    assert f.v.page == 5
+
+
+def test_wheel_puts_link_labels_away(f):
+    f.keys("w", "f", DOWN)
+    assert f.v.hints is None and f.v.oy > 0 and f.v.msg == ""
 
 
 def test_dark_toggle_changes_the_render_colors(f):
