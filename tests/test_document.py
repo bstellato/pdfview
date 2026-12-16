@@ -6,7 +6,7 @@ import time
 import pytest
 from conftest import BOX_VIEW, decode
 
-from pdfview.document import Document, Heading, hint_labels, png_encode, readable
+from pdfview.document import OPEN_PAGES, Document, Heading, hint_labels, png_encode, readable
 
 FULL = (0, 0, 600, 800)
 
@@ -183,6 +183,17 @@ def test_matches_give_rectangles_on_the_text(sample):
 
 
 # --- rendering ------------------------------------------------------------------
+def test_only_the_pages_used_last_stay_open(sample):
+    doc = Document(sample)
+    first = [doc.render(n, 1, FULL, query="page", hints=True) for n in range(1, 6)]
+    assert list(doc._pages)[-1] == 5 and len(doc._pages) <= OPEN_PAGES + 1
+    assert set(doc._text) <= set(doc._pages)
+    assert [doc.render(n, 1, FULL, query="page", hints=True) for n in range(1, 6)] == first      # opened again
+    assert doc.find("absent", 1) is None
+    assert len(doc._pages) <= OPEN_PAGES and set(doc._text) <= set(doc._pages)
+    doc.close()
+
+
 def test_render_is_a_png_of_the_requested_size(sample):
     png = Document(sample).render(1, 1.5, FULL)
     assert png[:8] == b"\x89PNG\r\n\x1a\n"

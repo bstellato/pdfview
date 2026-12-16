@@ -3,6 +3,10 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
+## Unreleased
+
+- Memory no longer grows with every page visited: a long scanned document could take several gigabytes.
+
 ## 0.2.1 (2026-12-16)
 
 - The license is MIT now. Version 0.2.0 was released under AGPL-3.0-or-later.
