@@ -17,7 +17,8 @@ import pypdfium2.raw as raw
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 HINT_KEYS = "asdfghjklqwertyuiopzxcvbnm"
-HIGHLIGHT = (255, 217, 51)
+HIGHLIGHT, HIGHLIGHT_DARK = (191, 217, 252), (28, 64, 115)     # light blue, and its match on a dark page
+LABEL = (255, 217, 51)
 LINK_TINT = (89, 153, 255)
 OPEN_PAGES = 3               # PDFium keeps the decoded images of an open page: 25 MB for one color scan
 _HYPHEN = re.compile(r"(?<=[^\W\d_])\x02(?=[^\W\d_])")      # how PDFium reports a word hyphenated at a line end
@@ -313,38 +314,49 @@ class Document:
         def to_px(r):
             return ((r[0] - x0) * sx, (r[1] - y0) * sy, (r[2] - x0) * sx, (r[3] - y0) * sy)
 
-        marks = [(to_px(r), HIGHLIGHT, 0.4, None) for r in self.matches(n, query)]
-        if mark:
-            marks.append((to_px(mark), HIGHLIGHT, 0.25, None))
         if hints:
-            links = self.links(n)
-            marks += [(to_px(link.rect), LINK_TINT, 0.18, label)
-                      for link, label in zip(links, hint_labels(len(links)), strict=True)]
-        if marks:
-            self._overlay(image, marks, sx)
+            self._label([to_px(link.rect) for link in self.links(n)], image, sx)
         if colors:
             paper, ink = colors
             image = image.point([round(ink[c] + (paper[c] - ink[c]) * v / 255) for c in range(3) for v in range(256)])
+        # PDFium's box hugs the letters of a match, so little color would show without a margin.
+        found = [(x0 - 1, y0 - 1.5, x1 + 1, y1 + 1.5) for x0, y0, x1, y1 in self.matches(n, query)]
+        for rects in (found, [mark] if mark else []):      # in turn: a match in the marked line stays visible
+            self._highlight([to_px(r) for r in rects], image, dark=bool(colors))
         if rough:
             return png_rough(image)
         # A page without color goes out as grayscale: the same picture in about half the bytes.
         return png_encode(image.convert("L") if is_gray(image) else image)
 
     @staticmethod
-    def _overlay(image, marks, scale):
-        """Draw highlight boxes and hint labels onto a rendered page, in place."""
+    def _highlight(rects, image, dark):
+        """Color rectangles of a rendered page like a marker pen, in place: the text keeps its contrast.
+
+        All in one go, so that nothing is colored twice where they overlap."""
+        mask = Image.new("L", image.size)
+        draw = ImageDraw.Draw(mask)
+        for x0, y0, x1, y1 in (map(round, rect) for rect in rects):
+            if x0 < x1 and y0 < y1:
+                draw.rectangle((x0, y0, x1 - 1, y1 - 1), fill=255)
+        box = mask.getbbox()
+        if box:
+            part = image.crop(box)
+            blend, color = (ImageChops.screen, HIGHLIGHT_DARK) if dark else (ImageChops.multiply, HIGHLIGHT)
+            image.paste(blend(part, Image.new("RGB", part.size, color)), box, mask.crop(box))
+
+    @staticmethod
+    def _label(rects, image, scale):
+        """Tint links and draw their hint labels onto a rendered page, in place."""
         draw = ImageDraw.Draw(image, "RGBA")
-        for rect, fill, opacity, _ in marks:
-            draw.rectangle(rect, fill=(*fill, round(255 * opacity)))
+        for rect in rects:
+            draw.rectangle(rect, fill=(*LINK_TINT, 46))
         size = max(9.0, 7.5 * scale)
         font = ImageFont.load_default(size=size)
-        for rect, _, _, label in marks:
-            if label is None:
-                continue
+        for rect, label in zip(rects, hint_labels(len(rects)), strict=True):
             tw = draw.textlength(label, font=font)
             bw, bh = tw + 0.5 * size, 1.25 * size
             x = max(0.0, rect[0] - bw)                 # left of the link, not over its text
             y = max(0.0, (rect[1] + rect[3]) / 2 - bh / 2)
-            draw.rectangle((x, y, x + bw, y + bh), fill=(*HIGHLIGHT, 255), outline=(50, 50, 50, 255),
+            draw.rectangle((x, y, x + bw, y + bh), fill=(*LABEL, 255), outline=(50, 50, 50, 255),
                            width=max(1, round(scale / 3)))
             draw.text((x + bw / 2, y + bh / 2), label, fill=(0, 0, 0, 255), font=font, anchor="mm")
