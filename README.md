@@ -19,6 +19,7 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
 - **Search** with highlighted matches.
 - **Dark pages** in the colors of your terminal.
 - **Live reload** when the file changes, for example after a LaTeX build.
+- **LaTeX forward search.** From a line in your editor to its place in the PDF, highlighted.
 - Zoom, fit to width, and the page's text in `less` to select and copy.
 - Vim-like keys and a bottom line like Neovim's lualine.
 
@@ -73,7 +74,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `t` | page text in `less`, to select and copy |
 | `r` | reload; also automatic when the file changes |
 | `Ctrl-g` | show the file's path and page count (also `:f`) |
-| `:` | command line: `:12`, `:150%`, `:noh`, `:help`, `:q` |
+| `:` | command line: `:12`, `:150%`, `:noh` (no highlights), `:help`, `:q` |
 | `q` | quit |
 
 A click on a link inside the document jumps to its target. A web link opens in
@@ -89,6 +90,32 @@ the bottom line names while you read. A long outline starts folded except around
 that section.
 
 The bottom line uses Herdr's graphite or paper colors, whichever fits the pane's background.
+
+## LaTeX: from the source to the page
+
+With [vimtex](https://github.com/lervag/vimtex), `:VimtexView` (`\lv`) shows the line under
+the cursor in the pdfview that has the PDF open. In Neovim's `init.lua`:
+
+```lua
+vim.g.vimtex_view_method = 'general'
+vim.g.vimtex_view_general_viewer = 'pdfview'
+vim.g.vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
+```
+
+Open the PDF in a pane next to the editor first: pdfview cannot open one by itself. `Ctrl-o`
+goes back to where you were, `:noh` removes the highlight. When something is missing, Neovim
+shows why.
+
+Any other editor can run the same command:
+
+```sh
+pdfview --synctex-forward LINE:COLUMN:FILE.tex FILE.pdf
+```
+
+It needs the `synctex` command, which TeX Live has, and a PDF compiled with `-synctex=1`,
+which vimtex does by default. The editor and pdfview must run on the same machine. On
+`pdflscape` pages you get the page without a highlight, because SyncTeX does not know
+that the text is turned. A source line on which TeX ended a page may show that page's footer.
 
 ## Known limits
 
@@ -127,7 +154,8 @@ newest dependencies.
 
 The code is split so that most of it is tested without a terminal: `layout.py`
 (geometry), `term.py` (escape sequences and input parsing), `statusline.py`
-(the bottom line), `document.py` (PDFium), and `viewer.py` (state and keys, with
+(the bottom line), `document.py` (PDFium), `synctex.py` (source lines), `remote.py` (messages
+from editors), and `viewer.py` (state and keys, with
 output and pane size passed in). `tests/test_keys.py` drives the viewer as a
 state machine. `tests/test_viewer.py` runs the real program in a pty and reads
 the escape sequences it writes. `tests/pdfgen.py` writes the test PDFs by hand,

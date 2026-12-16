@@ -13,7 +13,8 @@ import time
 
 import pytest
 
-from pdfview import term
+from pdfview import remote, term
+from pdfview.synctex import Place
 
 TIMEOUT = 10             # seconds to wait for the program to react; generous for CI machines
 ROWS, COLS = 41, 120       # 40 rows of page at 20 px, 10 px cells: a 600x800 page fills 60x40 cells
@@ -341,3 +342,22 @@ def test_contents_open_jump_and_come_back(view):
     view.send("jj\r").expect("NORMAL", "Chapter 1.2", " 3:5 ").expect_output(b"\x1b_Ga=")
     view.send("\x0f").expect("Part one", " 1:5 ")
     view.send("cq").expect("NORMAL", " 1:5 ")
+
+
+# --- forward search ---------------------------------------------------------------
+def test_an_editor_shows_a_line(view, sample, state):
+    place = Place(4, (72, 130, 300, 142), "main.tex:12")
+    view.mark = len(view.buf)
+    assert remote.post(sample, place) == 1
+    view.expect(" 4:5 ", "main.tex:12").expect_output(b"\x1b_Ga=T,f=100")
+    view.send("\x0f").expect(" 1:5 ")
+    view.send("q")
+    assert view.exited() and view.code == 0 and remote.post(sample, place) == 0
+    assert os.listdir(remote.folder()) == []
+
+
+def test_works_without_a_mailbox(sample, tmp_path):
+    (tmp_path / "file").touch()
+    s = Session(sample, env={"XDG_STATE_HOME": str(tmp_path / "file")})      # no folder can be made there
+    s.expect(" 1:5 ").send("n").expect(" 2:5 ")
+    s.close()

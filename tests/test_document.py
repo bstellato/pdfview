@@ -5,8 +5,9 @@ import time
 
 import pytest
 from conftest import BOX_VIEW, decode
+from PIL import ImageChops
 
-from pdfview.document import OPEN_PAGES, Document, Heading, hint_labels, png_encode, readable
+from pdfview.document import HIGHLIGHT, OPEN_PAGES, Document, Heading, hint_labels, png_encode, readable
 
 FULL = (0, 0, 600, 800)
 
@@ -77,7 +78,7 @@ def test_pages_without_color_are_sent_as_grayscale(sample):
     gray = doc.render(4, 1.0, FULL)
     assert gray[25] == 0 and decode(gray).size == (600, 800)          # byte 25, the PNG color type: grayscale
     marked = doc.render(4, 1.0, FULL, query="needle")
-    assert marked[25] == 2                                            # RGB: the yellow highlight is color
+    assert marked[25] == 2                                            # RGB: the blue highlight is color
 
 
 def test_links_to_other_files_are_skipped(tmp_path):
@@ -227,8 +228,8 @@ def test_search_highlight_tints_the_match(sample):
     doc = Document(sample)
     plain, marked = decode(doc.render(4, 2.0, FULL)), decode(doc.render(4, 2.0, FULL, query="needle"))
     x0, y0, x1, y1 = doc.matches(4, "needle")[0]
-    r, g, b = marked.getpixel((round(2 * x0) + 2, round(2 * y0) + 2))     # a corner of the box, off the glyphs
-    assert (r, g, b) != (255, 255, 255) and b < r                          # yellowish
+    assert marked.getpixel((round(2 * x0) - 2, round(2 * y0) - 3)) == HIGHLIGHT      # the margin around the letters
+    assert marked.getpixel((round(2 * x0) - 4, round(2 * y0) - 3)) == (255, 255, 255)
     assert marked.getpixel((20, 20)) == plain.getpixel((20, 20)) == (255, 255, 255)
 
 
@@ -271,3 +272,33 @@ def test_outline_titles_are_one_clean_line(tmp_path):
     (heading,) = doc.outline()
     assert heading.title == "A [2J title on two lines" and doc.heading_top(heading) == pytest.approx(0.25)
     assert doc.heading_top(Heading(1, "x", None)) is None and doc.outline() is doc.outline()
+
+
+def test_typeset_to_view(sample):
+    doc = Document(sample)
+    assert doc.typeset_to_view(1, (100, 200, 300, 212)) == pytest.approx((100, 200, 300, 212), abs=0.01)
+    assert doc.typeset_to_view(1, (-50, 700, 900, 1000)) == pytest.approx((0, 700, 600, 800), abs=0.01)      # cut
+    assert doc.typeset_to_view(1, (100, -90, 300, -10)) is None                   # off the page
+    assert doc.typeset_to_view(3, (100, 200, 300, 212)) is None                   # rotated: the box cannot be trusted
+
+
+def test_mark_is_drawn_where_it_belongs(sample):
+    doc = Document(sample)
+    plain, marked = decode(doc.render(2, 1.0, FULL)), decode(doc.render(2, 1.0, FULL, mark=(100, 400, 300, 420)))
+    assert ImageChops.difference(plain, marked).getbbox() == (100, 400, 300, 420)
+
+
+def test_highlights_are_blue_and_keep_the_text_readable(sample):
+    doc, box = Document(sample), (60, 120, 300, 150)                       # around "a Needle here ..."
+    for colors, paper in ((None, (255, 255, 255)), (((24, 24, 27), (230, 230, 230)), (24, 24, 27))):
+        plain, marked = (decode(doc.render(4, 2.0, box, colors=colors, mark=m)) for m in (None, box))
+        r, g, b = marked.getpixel((2, 2))
+        assert plain.getpixel((2, 2)) == paper and b > g > r
+        darkest, lightest = marked.convert("L").getextrema()
+        assert lightest - darkest > 130
+
+
+def test_highlight_outside_the_shown_part_is_skipped(sample):
+    doc = Document(sample)
+    top = (0, 0, 600, 100)
+    assert doc.render(2, 1.0, top, mark=(100, 400, 300, 420)) == doc.render(2, 1.0, top)

@@ -31,6 +31,7 @@ Environment:
   PDFVIEW_AHEAD=0      do not send pages ahead of time
   PDFVIEW_TRACE=file   log time and bytes of every image sent
 """
+import contextlib
 import os
 import re
 import select
@@ -42,7 +43,7 @@ import time
 import tty
 from dataclasses import dataclass
 
-from . import layout, statusline, term, toc
+from . import layout, remote, statusline, term, toc
 from .document import hint_labels
 
 MAX_PNG = 2_500_000   # Herdr drops images somewhere between 3 and 8 MB
@@ -131,6 +132,8 @@ class Viewer:
         self.in_contents = False         # it is on screen instead of the page
         self.rows = None                 # what each line of it shows; None: the page is on screen
         self.picked = None               # the heading last jumped to
+        self.mark = None                 # (page, box) of the source line an editor asked for
+        self.mailbox = None              # where editors ask, while the viewer runs
         self.hints = None                # typed label prefix while link labels are shown
         self.back, self.forward = [], []  # jump history: (page, oy)
         self.lay = None                  # layout of the last draw, for mouse clicks
@@ -171,8 +174,9 @@ class Viewer:
         """What Document.render needs for this view at quality q; also its key in the cache."""
         size = self.doc.size(self.page)
         colors = self.page_colors() if self.dark else None
+        mark = self.mark[1] if self.mark and self.mark[0] == self.page else None
         return (self.page, lay.scale(*size, q, MAX_PIXELS), lay.clip(*size), colors, self.query,
-                self.hints is not None, rough)
+                self.hints is not None, mark, rough)
 
     def ready(self, lay, rough=False):
         """The PNG for the current view when the terminal has it already, else None."""
@@ -503,6 +507,26 @@ class Viewer:
             self.back.append(here)
             self.forward.clear()
 
+    def show_place(self, place):
+        """Go to the place an editor asked for (SyncTeX forward search) and highlight it."""
+        if self.doc.changed():                        # compiled just now: the place is in the new file
+            with contextlib.suppress(ValueError):
+                self.reload()
+        if not 1 <= place.page <= self.doc.pages:
+            self.msg = f"{place.source} is on page {place.page}, which this file does not have"
+            return
+        self.input, self.hints, self.count, self.url, self.in_contents = None, None, "", "", False
+        box, top = self.doc.typeset_to_view(place.page, place.box), None
+        if box:
+            size = self.doc.size(place.page)
+            lay = layout.compute(*self.term_size(), self.cell, size, self.zoom, self.fit_width)
+            pan = self.oy if place.page == self.page else None
+            self.ox = layout.reveal(box[0] / size[0], self.ox, lay.view_w / lay.full_w, margin=0.1)
+            top = layout.reveal(box[1] / size[1], pan, lay.view_h / lay.full_h)
+        self.jump(place.page, top)
+        self.mark = (place.page, box) if box else None
+        self.msg = f"{place.source}  (Ctrl-o back)"
+
     def history(self, src, dst):
         if not src:
             self.msg = "no more jumps"
@@ -587,7 +611,7 @@ class Viewer:
         self.cache.clear()
         self.page = max(1, min(self.page, self.doc.pages))
         self.msg = "reloaded"
-        self.contents = None                          # it may have changed
+        self.contents = self.mark = None              # they may have changed
         if self.in_contents:
             self.in_contents = False
             self.open_contents()
@@ -609,7 +633,7 @@ class Viewer:
         elif text == "toc":
             self.open_contents()
         elif text in ("noh", "nohlsearch"):
-            self.query = ""
+            self.query, self.mark = "", None
         elif text:
             self.msg = f"E492: Not a command: {text}"
         return True
@@ -752,13 +776,16 @@ class Viewer:
                 self.receipt(value)
             elif kind == "lost":
                 changed |= self.lost(value)
+            elif kind == "place":
+                self.show_place(value)
+                changed = True
             elif kind == "theme":
                 self.write(term.QUERY_COLORS)         # ask for the new colors
         return changed
 
     def state(self):
         return (self.page, self.zoom, self.ox, self.oy, self.fit_width, self.dark, self.doc.mtime,
-                self.query, self.hints is not None, self.in_contents and self.contents.state())
+                self.query, self.mark, self.hints is not None, self.in_contents and self.contents.state())
 
     def handle(self, keys, events=()):
         """Process one batch of input. Returns 'quit', 'draw', 'status', or None."""
@@ -801,12 +828,17 @@ class Viewer:
         """None on timeout, else (keys, events)."""
         if self.inp.pending:
             timeout = min(timeout, 0.05)              # a held Escape: do not keep the user waiting
-        if not select.select([0], [], [], timeout)[0]:
+        ready = select.select([0, self.mailbox] if self.mailbox else [0], [], [], timeout)[0]
+        if not ready:
             return (self.inp.flush(), []) if self.inp.pending else None
-        return self.inp.feed(os.read(0, 4096).decode(errors="ignore"))
+        keys, events = self.inp.feed(os.read(0, 4096).decode(errors="ignore")) if 0 in ready else ([], [])
+        place = self.mailbox.receive() if self.mailbox in ready else None
+        return keys, [*events, ("place", place)] if place else events
 
     def run(self):
         self.cooked = termios.tcgetattr(0)
+        with contextlib.suppress(OSError):            # no mailbox: everything but forward search still works
+            self.mailbox = remote.Mailbox(self.doc.path)
         resized = [False]
 
         def stop(*_):
@@ -858,5 +890,7 @@ class Viewer:
             except OSError:
                 pass                                  # the terminal is gone (hangup)
             finally:
+                if self.mailbox:
+                    self.mailbox.close()
                 # TCSANOW: draining would block forever when nobody reads the terminal anymore.
                 termios.tcsetattr(0, termios.TCSANOW, self.cooked)
