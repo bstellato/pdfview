@@ -108,6 +108,11 @@ so every link, rotation, and outline entry is known. CI fails under 90% coverage
 `bench/bench.py` measures render time and image size. `PDFVIEW_TRACE=file` logs
 every image a session sends.
 
+To release: set the version with `uv version X.Y.Z`, add its section to
+[CHANGELOG.md](CHANGELOG.md), and merge that. Then tag the commit on `main`
+(`git tag vX.Y.Z && git push origin vX.Y.Z`). A workflow tests the tag, builds it, and
+publishes the GitHub release with the changelog section as its notes.
+
 The roadmap is in [PLAN.md](PLAN.md).
 
 ## License

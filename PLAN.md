@@ -166,9 +166,10 @@ Done on 2026-12-16.
 
 Goal: `brew install pdfview` works on a Mac with nothing else set up.
 
-- [ ] **Releases first.** Tag versions (`v0.2.0`, ...), keep a `CHANGELOG.md`,
-  and let a workflow build the release from the tag. A formula needs a fixed
-  version and checksum to point at.
+- [x] **Releases first.** Tag versions (`v0.2.0`, ...), keep a `CHANGELOG.md`,
+  and let a workflow build the release from the tag (`release.yml`). A formula needs
+  a fixed version and checksum to point at. Pull requests that touch the version or
+  the changelog run the build too, without publishing.
 - [ ] **Own tap.** A `bstellato/homebrew-tap` repository with a `pdfview`
   formula: `brew install bstellato/tap/pdfview`. The formula installs into its
   own Python environment, so it does not depend on `uv` or the user's Python.

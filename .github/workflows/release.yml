@@ -1,0 +1,66 @@
+name: Release
+
+# A tag like v0.2.0 becomes a GitHub release. A pull request that touches the
+# version, the changelog, or this file runs the build without publishing.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [pyproject.toml, CHANGELOG.md, .github/workflows/release.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0    # to check that the tag is on main
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: The tag is this version, on main
+        if: github.ref_type == 'tag'
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(uv version --short)"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Release notes from the changelog
+        run: |
+          awk -v v="$(uv version --short)" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no entry for this version"; exit 1; }
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Build
+        run: uv build
+      - name: The wheel installs and starts
+        run: |
+          got=$(uv tool run --isolated --from dist/*.whl pdfview --version)
+          test "$got" = "pdfview $(uv version --short)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            notes.md
+          if-no-files-found: error
+
+  test:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

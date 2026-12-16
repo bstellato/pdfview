@@ -1,0 +1,15 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
+version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
+
+## 0.2.0 (2026-12-16)
+
+The first release.
+
+- Shows PDF pages as images through the kitty graphics protocol, made for Herdr panes, also when the app runs on another machine.
+- Turning a page is instant: up to ten pages are sent ahead in the direction of reading. Scrolling fast shows rough pages that sharpen when you stop, and a slow link skips pages instead of falling behind.
+- Table of contents (`c`) with folding and a filter. The bottom line names the section you are in.
+- Links: a click follows a link inside the document, Cmd-click opens a web link in the browser, `f` labels the links for the keyboard, and `Ctrl-o` goes back.
+- Search (`/`), zoom, fit to width, page text in `less` (`t`), dark pages (`d`), and automatic reload when the file changes.
+- `pdfview --check-terminal` tests what a terminal supports.
