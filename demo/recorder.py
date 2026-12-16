@@ -1,7 +1,7 @@
-"""Record a terminal program that shows kitty-graphics images, and save it as a GIF.
+"""Record terminal programs that show kitty-graphics images, and save them as a GIF.
 
-The program runs in a pty. `Terminal` answers it like a real terminal and keeps what is on
-screen, `record` presses the keys and stores every state with its time, and `save_gif` and
+Each program runs in a pty, side by side when there are two. `Terminal` answers it like a real
+terminal and keeps what is on screen, `record` presses the keys and stores every state with its time, and `save_gif` and
 `save_sheet` draw those states. Nothing is captured from a display. macOS only, for the fonts.
 """
 import base64
@@ -33,23 +33,32 @@ BUTTONS = ((236, 106, 94), (245, 191, 79), (98, 197, 84))
 ANSI = {"black": (40, 42, 48), "red": (220, 140, 149), "green": (166, 189, 145), "blue": KEY, "white": INK}
 PROMPT = r"\[\e[38;2;150;178;215m\]\w\[\e[38;2;166;189;145m\] ❯\[\e[0m\] "
 
-# What pyte does not handle: graphics (1, 2), OSC (3), private modes (4, 5), and two queries.
+# What pyte does not handle: graphics (1, 2), OSC (3), private modes (4, 5), queries, and what Neovim tries.
 _SEQUENCE = re.compile(rb"\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\|\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)"
-                       rb"|\x1b\[\?([0-9;]+)([hl])|\x1b\[(?:16t|2[23];2t)")
-_CUT_OFF = re.compile(rb"\x1b(?:_[^\x1b]*\x1b?|\][^\x07\x1b]*\x1b?|\[[?0-9;]*)?$")
+                       rb"|\x1b\[\?([0-9;]+)([hl])|\x1b\[(?:16t|2[23];2t)"
+                       rb"|\x1b\[\?(?P<asked>\d+)\$p|\x1bP[^\x1b]*\x1b\\|\x1b\[[0-9;]*(?: q|t)"
+                       rb"|\x1b\[[<=>?][0-9;]*[a-zA-Z]")
+_CUT_OFF = re.compile(rb"\x1b(?:[_P][^\x1b]*\x1b?|\][^\x07\x1b]*\x1b?|\[[<=>?0-9;]*[ $]?)?$")
 
 
 class Terminal:
     """Reads what the program writes to fd, answers its questions, and knows what is on screen."""
 
-    def __init__(self, fd):
+    def __init__(self, fd, at=0, cols=COLS):
         self.fd, self.rest = fd, b""
-        self.screens = [pyte.Screen(COLS, LINES)]          # and the alternate one while it is in use
+        self.at, self.cols = at, cols                      # first column in the window, and how many
+        self.screens = [self.screen()]                     # and the alternate one while it is in use
         self.images, self.placed, self.part = {}, {}, None
         self.title = self.saved_title = "~"
         self.cursor, self.drawing = True, False
         self.clipboard = None
+        self.pixels = False                                # the mouse reports pixels, not cells
         self.lost = 0                                      # images named but never received
+
+    def screen(self):
+        screen = pyte.Screen(self.cols, LINES)
+        screen.write_process_input = lambda answer: os.write(self.fd, answer.encode())     # cursor, status, kind
+        return screen
 
     def feed(self, data):
         data, self.rest = self.rest + data, b""
@@ -70,8 +79,10 @@ class Terminal:
                 os.write(self.fd, b"\x1b[6;%d;%dt" % (CELL_H, CELL_W))
             elif m[0] == b"\x1b[22;2t":
                 self.saved_title = self.title
-            else:
+            elif m[0] == b"\x1b[23;2t":
                 self.title = self.saved_title
+            elif m["asked"] == b"1016":
+                os.write(self.fd, b"\x1b[?1016;2$y")
         self.text(data[at:])
 
     def text(self, data):
@@ -95,8 +106,10 @@ class Terminal:
             self.drawing = on
         elif number == 25:
             self.cursor = on
+        elif number == 1016:
+            self.pixels = on
         elif number == 1049 and on and len(self.screens) == 1:
-            self.screens.append(pyte.Screen(COLS, LINES))
+            self.screens.append(self.screen())
         elif number == 1049 and not on and len(self.screens) == 2:
             self.screens.pop()
 
@@ -126,61 +139,94 @@ class Terminal:
                 self.lost += 1
                 os.write(self.fd, b"\x1b_Gi=%d;ENOENT\x1b\\" % name)
 
+    def mouse(self, x, y, press):
+        """What the left button sends at a place given in cells from the top left corner."""
+        x, y = (round(x * CELL_W), round(y * CELL_H)) if self.pixels else (int(x) + 1, int(y) + 1)
+        return b"\x1b[<0;%d;%d%s" % (x, y, b"M" if press else b"m")
+
     def state(self):
         screen = self.screens[-1]
         rows = [[(c.data, c.fg, c.bg, c.bold, c.reverse, c.underscore)
-                 for c in (screen.buffer[y][x] for x in range(COLS))] for y in range(LINES)]
-        return {"rows": rows, "images": list(self.placed.values()), "title": self.title,
+                 for c in (screen.buffer[y][x] for x in range(self.cols))] for y in range(LINES)]
+        return {"at": self.at, "rows": rows, "images": list(self.placed.values()),
                 "cursor": (screen.cursor.x, screen.cursor.y) if self.cursor else None}
 
 
-def record(steps, home, path):
-    """Run the steps in a shell that starts in home. Returns ([(time, state)], end time, terminal).
-
-    A step is a dict: "keys" to press, "every" so many seconds, then "hold" seconds of waiting;
-    "caption" (keys, text), "pointer" (col, row), and "press" stay on screen until changed."""
+def start_shell(home, env, at, cols):
+    """A shell in a pane of its own, as a Terminal."""
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(home)
         os.execve("/bin/bash", ["bash", "--norc", "--noprofile", "-i"],
-                  {"HOME": home, "PATH": path, "PS1": PROMPT, "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
-                   "LESSHISTFILE": "-", "BASH_SILENCE_DEPRECATION_WARNING": "1"})
-    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", LINES, COLS, 0, 0))
-    terminal, states = Terminal(fd), []
+                  {"HOME": str(home), "PS1": PROMPT, "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
+                   "LESSHISTFILE": "-", "BASH_SILENCE_DEPRECATION_WARNING": "1", **env})
+    os.set_inheritable(fd, False)                          # or the next shell keeps this one from hanging up
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", LINES, cols, 0, 0))
+    terminal = Terminal(fd, at, cols)
+    terminal.pid = pid
+    return terminal
+
+
+def record(steps, home, env, split=0, setup=()):
+    """Run the steps in a shell that starts in home. Returns ([(time, state)], end time, terminals).
+
+    With split, there are two shells: one in that many columns on the left, one in the rest.
+    The setup steps run first and are not recorded.
+    A step is a dict: "keys" to press, "every" so many seconds, then "hold" seconds of waiting;
+    "pane" (0 or 1) gets this and all later input; "caption" (keys, text), "pointer" (x, y in cells
+    of the pane) and "press" (the mouse button, True or False) stay on screen until changed."""
+    if split:
+        terminals = [start_shell(home, env, 0, split), start_shell(home, env, split + 1, COLS - split - 1)]
+    else:
+        terminals = [start_shell(home, env, 0, COLS)]
+    by_fd, states, active = {t.fd: t for t in terminals}, [], terminals[0]
     overlay = {"caption": None, "pointer": None, "press": False}
 
     def keep():
-        if terminal.drawing or terminal.rest:
+        if any(t.drawing or t.rest for t in terminals):
             return                                         # halfway through an update
-        state = {**terminal.state(), **overlay}
+        state = {"panes": [t.state() for t in terminals], "title": active.title, **overlay}
         if not states or state != states[-1][1]:
             states.append((time.monotonic(), state))
 
     def run(seconds):
         end, changed = time.monotonic() + seconds, False
         while (left := end - time.monotonic()) > 0:
-            if select.select([fd], [], [], min(left, 0.012))[0]:
-                terminal.feed(os.read(fd, 1 << 20))
+            for fd in select.select(by_fd, [], [], min(left, 0.012))[0]:
+                by_fd[fd].feed(os.read(fd, 1 << 20))
                 changed = True
-            if changed and (terminal.placed or not select.select([fd], [], [], 0)[0]):
+            if changed and (any(t.placed for t in terminals) or not select.select(by_fd, [], [], 0)[0]):
                 keep()
                 changed = False
         keep()
 
-    run(0.5)                                               # the shell starts
+    def play(step):
+        nonlocal active
+        active = terminals[step.get("pane", terminals.index(active))]
+        overlay.update({k: step[k] for k in ("caption", "press") if k in step})
+        if "pointer" in step:
+            overlay["pointer"] = step["pointer"] and (active.at + step["pointer"][0], step["pointer"][1])
+        if "press" in step:
+            x, y = overlay["pointer"]
+            os.write(active.fd, active.mouse(x - active.at, y, step["press"]))
+        keep()
+        for key in step.get("keys", ()):
+            os.write(active.fd, key.encode())
+            run(step.get("every", 0.08))
+        run(step.get("hold", 0))
+
+    run(0.5)                                               # the shells start
+    for step in setup:
+        play(step)
     states.clear()
     start = time.monotonic()
     for step in steps:
-        overlay.update({k: step[k] for k in overlay if k in step})
-        keep()
-        for key in step.get("keys", ()):
-            os.write(fd, key.encode())
-            run(step.get("every", 0.08))
-        run(step.get("hold", 0))
+        play(step)
     end = time.monotonic() - start
-    os.close(fd)                                           # hangs up, which ends the shell and what it runs
-    os.waitpid(pid, 0)
-    return [(t - start, state) for t, state in states], end, terminal
+    for terminal in terminals:
+        os.close(terminal.fd)                              # hangs up, which ends the shell and what it runs
+        os.waitpid(terminal.pid, 0)
+    return [(t - start, state) for t, state in states], end, terminals
 
 
 # --- drawing --------------------------------------------------------------------
@@ -227,7 +273,7 @@ def color(name, default):
 
 
 def draw(state):
-    """One state as an image: title bar, terminal, caption bar, and the mouse pointer."""
+    """One state as an image: title bar, terminals, caption bar, and the mouse pointer."""
     image = Image.new("RGB", (WIDTH, HEIGHT), PAPER)
     d = ImageDraw.Draw(image)
     d.rectangle((0, 0, WIDTH, TOP - 1), fill=BAR)
@@ -242,24 +288,29 @@ def draw(state):
         x, y = corner(col, row)
         d.rectangle((x, y + 3, x + CELL_W - 1, y + CELL_H - 4), fill=fill)
 
-    for row, cells in enumerate(state["rows"]):
-        for col, (char, ink, paper, bold, reverse, underline) in enumerate(cells):
-            ink, paper = color(ink, INK), color(paper, PAPER)
-            if reverse:
-                ink, paper = paper, ink
-            x, y = corner(col, row)
-            if paper != PAPER:
-                d.rectangle((x, y, x + CELL_W - 1, y + CELL_H - 1), fill=paper)
-            if char == "█":
-                block(col, row, ink)
-            elif char.strip():
-                d.text((x + CELL_W / 2, y + 19), char, fill=ink, font=font_for(char, bold), anchor="ms")
-                if underline:
-                    d.line((x, y + 22, x + CELL_W - 1, y + 22), fill=ink)
-    if state["cursor"]:
-        block(*state["cursor"], DIM)
-    for col, row, cols, rows, png in state["images"]:
-        image.paste(picture(png, cols * CELL_W, rows * CELL_H), corner(col, row))
+    for pane in state["panes"]:
+        at = pane["at"]
+        if at:                                             # the line between two panes
+            x = corner(at - 0.5, 0)[0]
+            d.line((x, TOP, x, HEIGHT - BOTTOM), fill=EDGE, width=2)
+        for row, cells in enumerate(pane["rows"]):
+            for col, (char, ink, paper, bold, reverse, underline) in enumerate(cells, at):
+                ink, paper = color(ink, INK), color(paper, PAPER)
+                if reverse:
+                    ink, paper = paper, ink
+                x, y = corner(col, row)
+                if paper != PAPER:
+                    d.rectangle((x, y, x + CELL_W - 1, y + CELL_H - 1), fill=paper)
+                if char == "█":
+                    block(col, row, ink)
+                elif char.strip():
+                    d.text((x + CELL_W / 2, y + 19), char, fill=ink, font=font_for(char, bold), anchor="ms")
+                    if underline:
+                        d.line((x, y + 22, x + CELL_W - 1, y + 22), fill=ink)
+        if pane["cursor"]:
+            block(at + pane["cursor"][0], pane["cursor"][1], DIM)
+        for col, row, cols, rows, png in pane["images"]:
+            image.paste(picture(png, cols * CELL_W, rows * CELL_H), corner(at + col, row))
 
     d.rectangle((0, HEIGHT - BOTTOM, WIDTH, HEIGHT), fill=BAR)
     d.line((0, HEIGHT - BOTTOM, WIDTH, HEIGHT - BOTTOM), fill=EDGE)
@@ -273,8 +324,7 @@ def draw(state):
             x += width + 8
         d.text((x + (6 if keys else 0), middle + 1), text, fill=INK, font=fonts()["caption"], anchor="lm")
     if state["pointer"]:
-        col, row = state["pointer"]                        # 1-based, as in mouse reports
-        x, y = corner(col - 0.5, row - 0.5)
+        x, y = corner(*state["pointer"])
         if state["press"]:
             d.ellipse((x - 17, y - 17, x + 17, y + 17), outline=KEY, width=4)
         arrow = ((0, 0), (0, 25), (6, 19.5), (10, 29), (14, 27), (10, 18), (18, 18))

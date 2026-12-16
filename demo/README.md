@@ -1,20 +1,21 @@
 # The demo in the README
 
-`demo.py` makes the GIF at the top of the main README. It runs this checkout's pdfview in a
-shell, presses the keys of a storyboard, and draws what comes out in a plain terminal window.
+`demo.py` makes the GIF at the top of the main README, and the one in its LaTeX section, which
+is the last part of the first. It runs this checkout's pdfview in a shell, presses the keys of a storyboard, and draws what comes out in a plain terminal window.
 Nothing is captured from a display, so the machine can be used meanwhile, also over SSH.
 
-It needs a Mac (for the fonts), `ffmpeg`, and Fira Code (`brew install ffmpeg` and
-`brew install --cask font-fira-code`; without Fira Code it uses Menlo).
+It needs a Mac (for the fonts), `ffmpeg`, Neovim, TeX Live, and Fira Code (`brew install ffmpeg
+neovim` and `brew install --cask font-fira-code`; without Fira Code it uses Menlo).
 
 ## Record
 
-Once, get the two documents it shows:
+Once, get the two documents it shows, and vimtex:
 
 ```sh
 mkdir -p demo/out
 curl -L -o demo/out/cvxbook.pdf https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf
 curl -L -o demo/out/osqp.pdf https://arxiv.org/pdf/1711.08013
+git clone --depth 1 https://github.com/lervag/vimtex demo/out/vimtex
 ```
 
 Then, for every take:
@@ -23,8 +24,8 @@ Then, for every take:
 uv run demo/demo.py
 ```
 
-This writes `demo/out/demo.gif` (about 50 seconds, 3 to 4 MB) and `demo/out/sheet.png`, a
-picture of every view with its time. Look at the sheet first: it shows at a glance whether
+This writes `demo/out/demo.gif` (about 75 seconds, 4 MB), `demo/out/latex.gif` (its last 20
+seconds), and `demo/out/sheet.png`, a picture of every view with its time. Look at the sheet first: it shows at a glance whether
 a step went wrong. `demo/out` is not in git.
 
 ## Change it
@@ -39,14 +40,17 @@ say("search", "/"), press("/", 0), press("Slater", 0.3, 0.09), press("\r", 1.4),
 Here `0.09` is the time between two letters and `0.3` the wait after the last one, in seconds.
 The window size and colors are at the top of `recorder.py`.
 
+The LaTeX part has two panes, and `"pane"` in a step says which one gets the keys. Its paper and
+its Neovim config are in `demo/latex`; your own config is not used.
+
 The GIF is public and cannot be taken back reliably, so show only documents that may be
 shown, and no private file names. The paths on screen start in `demo/out/home`.
 
 ## Publish
 
-The GIF is uploaded to GitHub, not committed: git would keep every take forever.
+The GIFs are uploaded to GitHub, not committed: git would keep every take forever.
 
-1. Attach it to a pull request, for example the one that changes the README. This needs a
+1. Attach each to a pull request, for example the one that changes the README. This needs a
    recent `gh` (2.107 has `--attach`):
 
    ```sh

@@ -1,0 +1,54 @@
+\documentclass[11pt]{article}
+\usepackage[papersize={12cm,16.5cm},
+  margin=9mm,includefoot]{geometry}
+\usepackage{amsmath,amsthm}
+\newtheorem{theorem}{Theorem}
+\title{Gradient descent}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Problem}
+We minimize a function $f$ that is convex
+and differentiable, without constraints:
+\begin{equation}
+  \text{minimize} \quad f(x).
+\end{equation}
+
+Its gradient is $L$-Lipschitz.
+The optimal value is $f^\star$, and it is
+attained at a point $x^\star$.
+
+\section{Method}
+Start anywhere, and repeat a small step
+against the gradient:
+\begin{equation}
+  x^{k+1} = x^k - \frac{1}{L} \nabla f(x^k)
+\end{equation}
+
+Every step costs one gradient. There is
+nothing to factor and nothing to tune.
+
+\newpage
+\section{Convergence}
+\begin{theorem}
+After $k$ steps, the method satisfies
+\[
+  f(x^k) - f^\star
+    \le \frac{L}{2k} \|x^0 - x^\star\|^2.
+\]
+\end{theorem}
+
+\begin{proof}
+Each step decreases $f$ by at least
+$\|\nabla f(x^k)\|^2 / (2L)$. Combine this
+with convexity, and sum over the steps.
+\end{proof}
+
+\section{Conclusion}
+The error falls like $1/k$. Momentum makes
+it fall like $1/k^2$, at the same cost.
+
+\end{document}
