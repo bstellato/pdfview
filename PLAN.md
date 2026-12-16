@@ -119,6 +119,25 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
   page follows when the keys rest.
 - [x] **Drop stale work.** Keys that queue up during a draw are handled together,
   then drawn once.
+- [x] **Scroll fast without falling behind** (2026-12-16). One page ahead was not
+  enough for a burst of turns, and on a slow link (a Tailscale relay, for example)
+  the sharp pages sent in between queued up in front of the next key press.
+  - Ten pages go ahead in the direction of reading, the far ones rough: half
+    resolution in 16 colors, 39 kB instead of 112 kB.
+  - Only the app answers a graphics query, not the core, so a query after each image
+    is a receipt. At most about 100 kB is on its way at a time; when the link cannot
+    keep up, pages are skipped and the page number still follows at once.
+  - Sharp pages wait until the keys have rested for 0.3 s.
+  - A `place` of an image the terminal has lost reports it, and the page is sent again.
+
+  Waiting time per turn, worst in the run, through herdr-core with a slowed client:
+
+  | Link | Turns | Before | After |
+  |---|---|---|---|
+  | 2.5 MB/s | 8, 200 ms apart | 186 ms | 1 ms |
+  | 2.5 MB/s | 15, 33 ms apart | 461 ms | 1 ms |
+  | 1 MB/s | 8, 200 ms apart | 2003 ms | 1 ms |
+  | 1 MB/s | 15, 33 ms apart | 1836 ms | 181 ms |
 - Dropped: rendering in a background worker. At 13 ms per page it would not show.
 - [ ] **Report upstream.** What is left for Herdr: the pane's pixel size is 0x0,
   images over about 3 MB are dropped, and attached clients get no image replay

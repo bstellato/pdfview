@@ -120,3 +120,18 @@ def test_escape_followed_by_a_key_is_not_held():
 def test_short_color_values():
     _, _, events = feed("\x1b]11;rgb:f/8/0\x07")
     assert events == [("bg", (255, 136, 0))]
+
+
+def test_replies_about_images():
+    inp = term.Input()
+    assert inp.feed("n\x1b_Gi=1000007;OK\x1b\\\x1b_Gi=12;ENOENT:image not found\x1b\\p") == (
+        ["n", "p"], [("receipt", 7), ("lost", 12)])
+    assert inp.feed("\x1b_Gi=3,p=1;OK\x1b\\") == ([], [])            # nothing to do
+    assert inp.feed("\x1b_Gi=10000") == ([], []) and inp.feed("08;EINVAL\x1b\\") == ([], [("receipt", 8)])
+    inp.feed("\x1b_Gi=10")
+    assert inp.flush() == []                                      # half a reply must not act as keys: G, i, =
+
+
+def test_a_receipt_question_is_not_an_image():
+    assert term.receipt(7) == b"\x1b_Gi=1000007,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
+    assert term.place(5, 10, 4, report=True).endswith(b"q=1\x1b\\") and term.place(5, 10, 4).endswith(b"q=2\x1b\\")

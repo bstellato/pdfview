@@ -25,7 +25,7 @@ bottom line, where the terminal can open it.
 
 Environment:
   PDFVIEW_QUALITY      image pixels per display pixel (default 1, or 2 on a low-density display)
-  PDFVIEW_AHEAD=0      do not send the next page ahead of time
+  PDFVIEW_AHEAD=0      do not send pages ahead of time
   PDFVIEW_TRACE=file   log time and bytes of every image sent
 """
 import os
@@ -45,11 +45,14 @@ from .document import hint_labels
 MAX_PNG = 2_500_000   # Herdr drops images somewhere between 3 and 8 MB
 MAX_PIXELS = 6_000_000
 ZOOM_STEP = 1.25
-CACHE_SIZE = 12
+CACHE_SIZE = 40
 HELD_BYTES = MAX_PNG  # images kept in the terminal, together: Herdr lost earlier ones after a large one
 HELD_SECONDS = 120    # do not count on older ones: the app may have reconnected, and they are not sent again
-FLIP_SECONDS = 0.3    # draws closer together than this are flipping, not reading
+FLIP_SECONDS = 0.3    # turns closer together than this are flipping, not reading
 DRAFT = 0.5           # quality of a page drawn while flipping, relative to the normal one
+AHEAD = 10            # pages sent ahead in the direction of reading; beyond the next one, rough ones
+WINDOW = 100_000      # image bytes on their way before more has to wait: a key press queues up behind them
+ANSWER_SECONDS = 3.0  # no receipt for this long: the terminal does not answer
 QUIT_COMMANDS = ("q", "q!", "qa", "wq", "x")
 _DARK = statusline.PALETTES["dark"]
 GRAPHITE = (statusline.rgb(_DARK["base00"]), statusline.rgb(_DARK["base05"]))
@@ -84,7 +87,7 @@ class Trace:
 class Held:
     """An image the terminal has in memory."""
     id: int
-    size: int
+    size: int              # bytes
     sent: float            # when, on the viewer's clock
 
 
@@ -133,7 +136,14 @@ class Viewer:
         self.next_id = 1
         self.screen = None               # pane and cell size of the last draw; None: redraw from scratch
         self.drafted = False             # the page on screen is a rough version
-        self.drawn_at = self.active_at = float("-inf")
+        self.late = False                # the page on screen is an earlier one: the link is busy
+        self.heading = 1                 # direction of reading: 1 or -1
+        self.quick = False               # the last two turns came close together
+        self.turned_at = self.active_at = float("-inf")
+        self.flight = {}                 # receipt number -> bytes of image data sent, not yet confirmed
+        self.receipts = 0                # the last number used
+        self.answers = False             # the terminal sends receipts
+        self.answer_at = 0.0             # when one was last asked for or came in
         self.trace = Trace(os.environ.get("PDFVIEW_TRACE"))
         self.shown_title = None
 
@@ -149,23 +159,29 @@ class Viewer:
         """(paper, ink) for a dark page: the pane's colors, or graphite in a light pane."""
         return (self.bg, self.fg) if statusline.is_dark(self.bg) else GRAPHITE
 
-    def view(self, lay, q):
+    def view(self, lay, q, rough=False):
         """What Document.render needs for this view at quality q; also its key in the cache."""
         size = self.doc.size(self.page)
         colors = self.page_colors() if self.dark else None
         return (self.page, lay.scale(*size, q, MAX_PIXELS), lay.clip(*size), colors, self.query,
-                self.hints is not None)
+                self.hints is not None, rough)
+
+    def ready(self, lay, rough=False):
+        """The PNG for the current view when the terminal has it already, else None."""
+        q = quality(self.cell)
+        png = self.cache.get(self.view(lay, q * DRAFT if rough else q, rough))
+        return png if png and self.fresh(png) else None
 
     def render(self, lay, draft=False):
         """PNG for the current view, from the cache when possible; None if the page cannot be drawn."""
         q = quality(self.cell)
         if draft:
-            sharp = self.cache.get(self.view(lay, q))
-            if sharp and self.fresh(sharp):
+            sharp = self.ready(lay)
+            if sharp:
                 return sharp                          # already in the terminal: nothing is cheaper
             q *= DRAFT
         while True:
-            view = self.view(lay, q)
+            view = self.view(lay, q, draft)
             if view in self.cache:
                 return self.cache[view]
             try:
@@ -179,20 +195,30 @@ class Viewer:
                 return png
             q *= 0.7                                  # too heavy for Herdr: render coarser
 
+    def wanted(self):
+        """Pages worth having in the terminal, most useful first: (page, rough)."""
+        near = [(self.page + self.heading, False), (self.page - self.heading, False)]
+        if not self.ahead:
+            return near
+        far = [(self.page + self.heading * i, True) for i in range(1, AHEAD + 1)]
+        if self.moving():                             # a sharp page now would hold up the next turn
+            return far if self.answers else []
+        return [near[0], *far, near[1]]
+
     def preload(self):
-        """While idle, render the next and previous page and send them to the terminal.
+        """While idle, render the pages around this one and send them to the terminal.
 
         A turn then only has to name the image: no rendering and no transfer.
         Returns True when it did something, so there may be more to do."""
-        if self.hints is not None:
+        if self.hints is not None or self.busy():
             return False
         page, oy, near = self.page, self.oy, [self.shown]
         try:
-            for n in (page + 1, page - 1):
+            for n, rough in self.wanted():
                 if 1 <= n <= self.doc.pages:
                     self.page, self.oy = n, 0.0
                     before = next(reversed(self.cache), None)
-                    png = self.render(self.layout())
+                    png = self.render(self.layout(), rough)
                     if png and self.ahead and self.clock() - self.active_at < HELD_SECONDS:    # else nobody reads
                         near.append(png)
                         if self.upload(png, near):
@@ -203,6 +229,31 @@ class Viewer:
         finally:
             self.page, self.oy = page, oy
             self.layout()
+
+    # --- what is on its way to the terminal --------------------------------
+    def ask_receipt(self, size):
+        """The bytes that make the terminal confirm size bytes of image data, written right after them."""
+        self.receipts += 1
+        self.flight[self.receipts] = size
+        self.answer_at = self.clock()
+        return term.receipt(self.receipts)
+
+    def receipt(self, n):
+        """Everything up to question n has arrived."""
+        self.answers, self.answer_at = True, self.clock()
+        self.flight = {k: size for k, size in self.flight.items() if k > n}
+
+    def busy(self):
+        """True while so much is on its way that another image would only make key presses wait longer."""
+        if self.flight and self.clock() - self.answer_at > ANSWER_SECONDS:
+            self.flight, self.answers = {}, False     # the app is gone, or this terminal never answers
+        return self.answers and sum(self.flight.values()) > WINDOW
+
+    def settle(self):
+        """Wait for receipts still to come: whoever reads the keyboard next would take them for keys."""
+        end = self.clock() + 1.0
+        while self.answers and self.flight and self.clock() < end:
+            self.apply((self.read(0.1) or ([], []))[1])
 
     # --- images in the terminal -------------------------------------------
     def make_room(self, size, keep):
@@ -230,6 +281,18 @@ class Viewer:
         held = self.held.get(png)
         return held if held and self.clock() - held.sent < HELD_SECONDS else None
 
+    def lost(self, image_id):
+        """The terminal no longer has this image. Returns True when that left the page blank."""
+        png = next((p for p, h in self.held.items() if h.id == image_id), None)
+        if png is None:
+            return False
+        del self.held[png]
+        self.forget_hidden()                          # the others may be gone too
+        if png != self.shown:
+            return False
+        self.shown = None
+        return True
+
     def forget_hidden(self):
         """Stop counting on images that are not on screen: they may not survive a reconnect."""
         for png in [p for p in self.held if p != self.shown]:
@@ -244,7 +307,7 @@ class Viewer:
         if not self.make_room(len(png), keep):
             return False
         self.trace.lap()
-        self.write(term.upload(png, self.hold(png)))
+        self.write(term.upload(png, self.hold(png)) + self.ask_receipt(len(png)))
         self.trace.log("ahead", self.page, kB=len(png) / 1000, write_ms=self.trace.lap())
         return True
 
@@ -258,13 +321,13 @@ class Viewer:
             return b""
         out, old, held = b"", self.held.get(self.shown), self.fresh(png)
         if held:
-            out = term.place(held.id, *box)
+            out = term.place(held.id, *box, report=True)
         else:
             if png in self.held:
                 out = term.free(self.held.pop(png).id)
             if not self.make_room(len(png), [self.shown]):
                 self.forget_hidden()                  # a page to read comes first
-            out += term.image(png, *box, self.hold(png))
+            out += term.image(png, *box, self.hold(png)) + self.ask_receipt(len(png))
         before, self.shown = self.shown, png
         if not old:
             return out
@@ -295,19 +358,30 @@ class Viewer:
             path = "~" + path[len(home):]
         return f'"{path}" {self.doc.pages} page{"s" if self.doc.pages != 1 else ""}'
 
-    def flipping(self):
-        """True when pages go by quickly: a rough version is enough until the keys rest."""
-        return self.clock() - self.drawn_at < FLIP_SECONDS
+    def moving(self):
+        """True until the keys have rested for a moment."""
+        return self.clock() - self.turned_at < FLIP_SECONDS
 
-    def draw(self, draft=False):
+    def draw(self):
+        """Draw the page and the bottom line.
+
+        A rough page comes first when pages go by quickly, or when the terminal has only that one.
+        When the link cannot keep up, only the bottom line changes: the page follows once there is
+        room, and pages passed in the meantime are never sent."""
         if self.title() != self.shown_title:
             self.shown_title = self.title()
             self.write(term.title(self.shown_title))
-        lay = self.lay = self.layout()
+        lay = self.layout()
+        draft = self.moving() and (self.quick or bool(self.ready(lay, rough=True)))
         self.trace.lap()
         png = self.render(lay, draft)
         render_ms, known = self.trace.lap(), self.fresh(png)
         screen = (self.term_size(), self.cell)
+        self.late = draft and not known and png != self.shown and screen == self.screen and self.busy()
+        if self.late:
+            self.draw_status()
+            return
+        self.lay = lay
         out = [term.SYNC_BEGIN]
         if not self.ahead or not png or screen != self.screen:
             out += [term.DELETE_IMAGES, term.CLEAR]   # this drops the held images too
@@ -320,7 +394,7 @@ class Viewer:
         self.drafted = draft and bool(png) and png != self.cache.get(self.view(lay, quality(self.cell)))
         out += [term.move(lay.rows + 1, 1), statusline.render(self.status(), lay.cols).encode(), term.SYNC_END]
         self.write(b"".join(out))
-        self.drawn_at = self.active_at = self.clock()
+        self.active_at = self.clock()
         self.trace.log("draft" if self.drafted else "place" if known else "send", self.page, render_ms=render_ms,
                        kB=sum(len(o) for o in out) / 1000, write_ms=self.trace.lap())
 
@@ -332,6 +406,7 @@ class Viewer:
     def goto(self, n, top=0.0):
         n = max(1, min(n, self.doc.pages))
         if n != self.page:
+            self.heading = -1 if n == self.page - 1 else 1
             self.page, self.oy = n, top
 
     def jump(self, n, top=None):
@@ -526,6 +601,7 @@ class Viewer:
 
     def pager(self, text):
         """Show text in less, then come back."""
+        self.settle()
         self.write(term.MOUSE_OFF + term.DELETE_IMAGES + term.CLEAR + term.move(1, 1) + term.SHOW_CURSOR)
         self.show_text(text)
         self.write(term.HIDE_CURSOR + term.MOUSE_ON)
@@ -554,6 +630,10 @@ class Viewer:
                 if value:
                     self.active_at = self.clock()
                     self.forget_hidden()
+            elif kind == "receipt":
+                self.receipt(value)
+            elif kind == "lost":
+                changed |= self.lost(value)
             elif kind == "theme":
                 self.write(term.QUERY_COLORS)         # ask for the new colors
         return changed
@@ -569,7 +649,10 @@ class Viewer:
         for k in keys:
             if not self.key(k):
                 return "quit"
-        if changed or self.force_draw or before != self.state():
+        turned = self.force_draw or before != self.state()
+        if turned and keys:
+            self.quick, self.turned_at = self.moving(), self.clock()
+        if changed or turned or (self.late and not self.busy()):
             self.force_draw = False
             return "draw"
         return "status" if keys else None
@@ -584,9 +667,17 @@ class Viewer:
                 return "draw"
             except ValueError:
                 return None                           # the file is mid-write: try again next tick
-        if self.drafted:
-            return "draw"
+        if (self.drafted or self.late) and not self.moving():
+            return None if self.busy() else "draw"
         return "more" if self.preload() else None
+
+    def pause(self, action):
+        """Seconds to wait for input before the next idle(), given what the last one returned."""
+        if action:
+            return 0.0
+        if self.moving():
+            return max(0.01, self.turned_at + FLIP_SECONDS - self.clock())
+        return 1.0
 
     def read(self, timeout):
         """None on timeout, else (keys, events)."""
@@ -609,7 +700,7 @@ class Viewer:
         self.write(term.TITLE_PUSH + term.ENTER + term.MOUSE_ON + (term.FOCUS_ON if self.ahead else b""))
         keys_mode()
         try:
-            self.write(term.QUERY_CELL + term.QUERY_COLORS)
+            self.write(term.QUERY_CELL + term.QUERY_COLORS + (self.ask_receipt(0) if self.ahead else b""))
             keys = []
             for _ in range(3):                         # collect the replies before the first draw
                 got = self.read(0.15)
@@ -625,11 +716,12 @@ class Viewer:
                         got = self.read(wait)
                     except InterruptedError:
                         got = None
-                keys = bool(got and got[0])
-                action = self.idle() if got is None else None
-                wait = 0.15 if got is not None else 0.0 if action == "more" else 1.0
-                if got is not None:
+                if got is None:
+                    action = self.idle()
+                    wait = self.pause(action)
+                else:
                     action = self.handle(*got)
+                    wait = 0.0 if self.answers else 0.15     # with receipts, idle work never gets in the way
                     if action == "quit":
                         return
                 got = None
@@ -638,14 +730,15 @@ class Viewer:
                     self.write(term.QUERY_CELL)
                     action = "draw"
                 if action == "draw":
-                    self.draw(draft=keys and self.flipping())
-                    wait = 0.15
+                    self.draw()
                 elif action == "status":
                     self.draw_status()
         finally:
             try:
                 self.write(term.FOCUS_OFF + term.MOUSE_OFF + term.DELETE_IMAGES + term.LEAVE + term.TITLE_POP)
+                self.settle()
             except OSError:
                 pass                                  # the terminal is gone (hangup)
-            # TCSANOW: draining would block forever when nobody reads the terminal anymore.
-            termios.tcsetattr(0, termios.TCSANOW, self.cooked)
+            finally:
+                # TCSANOW: draining would block forever when nobody reads the terminal anymore.
+                termios.tcsetattr(0, termios.TCSANOW, self.cooked)

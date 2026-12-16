@@ -1,4 +1,5 @@
 import os
+import pathlib
 import shutil
 import time
 
@@ -232,3 +233,14 @@ def test_png_encode_round_trips():
         image.putpixel((3, 4), (255, 0, 0) if mode == "RGB" else 255)
         back = decode(png_encode(image))
         assert back.size == (37, 11) and back.tobytes() == image.convert("RGB").tobytes()
+
+
+@pytest.mark.parametrize("colors", [None, ((23, 25, 29), (230, 230, 230))])
+def test_rough_pages_are_small_and_keep_the_paper_color(colors):
+    path = pathlib.Path(__file__).parent / "data" / "encrypted.pdf"
+    doc = Document(str(path), password="secret")
+    region = (0, 0, *doc.size(1))
+    sharp, rough = (doc.render(1, 1.5, region, colors=colors, rough=r) for r in (False, True))
+    assert len(rough) < len(sharp) and decode(rough).size == decode(sharp).size
+    assert len(decode(rough).getcolors()) <= 16
+    assert decode(rough).getpixel((2, 2)) == decode(sharp).getpixel((2, 2)) == (colors[0] if colors else (255,) * 3)

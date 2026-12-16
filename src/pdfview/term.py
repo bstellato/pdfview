@@ -4,6 +4,9 @@ Images use the kitty graphics protocol, as PNG: either sent and shown in one
 step (a=T), or uploaded (a=t) and shown later (a=p) with nothing left to send.
 Never clear the screen (CLEAR) between an upload and its `place`: that drops
 every image, and the page stays blank (seen in Herdr, 2026-12-15).
+
+A `receipt` is a question only the terminal at the far end answers (the Herdr
+app, not the core next to us), after everything written before it has arrived.
 """
 import base64
 import re
@@ -20,15 +23,17 @@ QUERY_COLORS = b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\"
 DELETE_IMAGES = b"\x1b_Ga=d,d=A,q=2\x1b\\"
 CLEAR = b"\x1b[m\x1b[2J"
 CHUNK = 4096
+RECEIPT = 1_000_000        # image ids from here on number receipts, not images
 
 _REPLY = re.compile(r"\x1b\[6;(\d+);(\d+)t"                                             # cell size
                     r"|\x1b\]1([01]);rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)(?:\x1b\\|\x07)"   # fg, bg
                     r"|\x1b\[\?997;([12])n"                                              # theme changed
-                    r"|\x1b\[([IO])")                                                    # focus in, out
+                    r"|\x1b\[([IO])"                                                     # focus in, out
+                    r"|\x1b_G[^;\x1b]*?i=(\d+)[^;\x1b]*;([^\x1b]*)\x1b\\")                 # about an image
 _KEY = re.compile(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[0-9;]*[A-Za-z~]|.", re.DOTALL)
 _MOUSE = re.compile(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
 # An escape sequence cut off by the end of a read: hold it until the rest arrives.
-_PARTIAL = re.compile(r"\x1b(?:\[[<?0-9;]*|\][^\x07\x1b]*\x1b?)?$")
+_PARTIAL = re.compile(r"\x1b(?:\[[<?0-9;]*|\][^\x07\x1b]*\x1b?|_[^\x1b]*\x1b?)?$")
 
 
 TITLE_PUSH, TITLE_POP = b"\x1b[22;2t", b"\x1b[23;2t"     # save and restore the title, where supported
@@ -67,9 +72,16 @@ def upload(png, image_id):
     return _transmit(b"a=t,f=100,i=%d,q=2" % image_id, png)
 
 
-def place(image_id, cols, rows):
-    """Show an uploaded image at the cursor, scaled into cols x rows cells."""
-    return b"\x1b_Ga=p,i=%d,c=%d,r=%d,C=1,q=2\x1b\\" % (image_id, cols, rows)
+def place(image_id, cols, rows, report=False):
+    """Show an uploaded image at the cursor, scaled into cols x rows cells.
+
+    With report the terminal says so when it does not have the image: a ("lost", image_id) event."""
+    return b"\x1b_Ga=p,i=%d,c=%d,r=%d,C=1,q=%d\x1b\\" % (image_id, cols, rows, 1 if report else 2)
+
+
+def receipt(n):
+    """Ask the terminal to confirm that all of this has arrived: a ("receipt", n) event."""
+    return b"\x1b_Gi=%d,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\" % (RECEIPT + n)
 
 
 def unplace(image_id):
@@ -113,7 +125,7 @@ class Input:
     """Turns what the terminal sends into key presses and reply events.
 
     Events: ("cell", (height, width)), ("fg", rgb), ("bg", rgb), ("theme", None),
-    ("focus", True or False).
+    ("focus", True or False), ("receipt", number), ("lost", image id).
     A sequence split across two reads is held back; flush() releases what is
     held, for when nothing more arrives (a lone Escape key looks like a start).
     """
@@ -134,10 +146,16 @@ class Input:
                 events.append(("bg" if m.group(3) == "1" else "fg", _color(m.group(4, 5, 6))))
             elif m.group(7):
                 events.append(("theme", None))
-            else:
+            elif m.group(8):
                 events.append(("focus", m.group(8) == "I"))
+            elif int(m.group(9)) >= RECEIPT:
+                events.append(("receipt", int(m.group(9)) - RECEIPT))
+            elif m.group(10) != "OK":
+                events.append(("lost", int(m.group(9))))
         return _KEY.findall(_REPLY.sub("", text)), events
 
     def flush(self):
-        keys, self.pending = _KEY.findall(self.pending), ""
-        return keys
+        pending, self.pending = self.pending, ""
+        if len(pending) > 2 and pending[1] in "]_":
+            return []                                 # half a reply, not something a person typed
+        return _KEY.findall(pending)
