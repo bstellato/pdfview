@@ -3,7 +3,7 @@
 Read PDFs in the terminal. Made for [Herdr](https://herdr.dev) panes, also with the app
 on another machine.
 
-![pdfview turning pages, searching, zooming, and following links in a terminal](https://github.com/user-attachments/assets/be60b770-7fd6-4a69-b032-ad0a9407e459)
+![pdfview turning pages, searching, zooming, and following links in a terminal](https://github.com/user-attachments/assets/9efe7c29-0515-4b74-8dd7-7f5b48e175b1)
 
 <sub>On screen: [Convex Optimization](https://web.stanford.edu/~boyd/cvxbook/) by Boyd and
 Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
