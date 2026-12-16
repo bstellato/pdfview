@@ -1,25 +1,41 @@
 # pdfview
 
-A PDF viewer for the terminal, made for [Herdr](https://herdr.dev) panes.
+Read PDFs in the terminal. Made for [Herdr](https://herdr.dev) panes, also with the app
+on another machine.
 
 ![pdfview turning pages, searching, zooming, and following links in a terminal](https://github.com/user-attachments/assets/be60b770-7fd6-4a69-b032-ad0a9407e459)
 
 <sub>On screen: [Convex Optimization](https://web.stanford.edu/~boyd/cvxbook/) by Boyd and
 Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
 
-It shows each page as an image through the kitty graphics protocol. Viewers such
-as fancy-cat and tdf do not work in a Herdr pane (app plus herdr-core), for three
-reasons found on 2026-12-15 with hc 0.1.23:
+## Features
 
-1. The core does not answer the kitty graphics capability query.
-2. The core reports the pane's pixel size as 0x0 in the pty window size.
-3. Large images are dropped: a 3 MB image showed, a 12 MB one did not and
-   removed the images already on screen. fancy-cat sends about 10 MB of raw
-   pixels per page.
+- **Fast page turns.** The next ten pages are sent ahead while you read. Scroll fast and
+  you see rough pages, which sharpen when you stop.
+- **Links.** Click to follow one, Cmd-click to open a web link in the browser, or label
+  them all with `f` and type. `Ctrl-o` goes back.
+- **Table of contents** with folding and a filter. The bottom line names the section you
+  are reading.
+- **Search** with highlighted matches.
+- **Dark pages** in the colors of your terminal.
+- **Live reload** when the file changes, for example after a LaTeX build.
+- Zoom, fit to width, and the page's text in `less` to select and copy.
+- Vim-like keys and a bottom line like Neovim's lualine.
 
-pdfview asks for none of that. It reads the cell size with `CSI 16 t`, sends
-every page as one compressed PNG (0.2 to 1.5 MB), and keeps each image under
-2.5 MB by rendering coarser when needed.
+## Compatibility
+
+pdfview draws each page as an image with the
+[kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/). It works in
+Herdr, where fancy-cat and tdf [do not](#related-projects), because it asks little of the
+terminal:
+
+- It does not need an answer to the graphics capability query.
+- It reads the size of a cell (`CSI 16 t`), not the pixel size of the window.
+- It sends each page as one compressed PNG and keeps it under 2.5 MB, rendering coarser
+  when needed.
+
+Other terminals with this protocol, such as kitty and Ghostty, should work too but are not
+tested. `pdfview --check-terminal` [shows what yours can do](#checking-a-terminal).
 
 ## Install
 
@@ -72,8 +88,7 @@ a click jumps to the section, `q` closes. It opens on the section you are in, wh
 the bottom line names while you read. A long outline starts folded except around
 that section.
 
-The bottom line follows the lualine theme in the dotfiles (Herdr graphite and
-paper palettes) and picks the palette from the pane's background.
+The bottom line uses Herdr's graphite or paper colors, whichever fits the pane's background.
 
 ## Known limits
 
@@ -129,6 +144,22 @@ publishes the GitHub release with the changelog section as its notes. The
 at once with `gh workflow run update.yml --repo bstellato/homebrew-tap`.
 
 The roadmap is in [PLAN.md](PLAN.md).
+
+## Related projects
+
+[fancy-cat](https://github.com/freref/fancy-cat) and [tdf](https://github.com/itsjunetime/tdf)
+are PDF viewers for terminals such as kitty and Ghostty. In a Herdr pane neither shows
+a readable page: fancy-cat 0.6.0 stops at the start, and tdf 0.5.0 falls back to block
+characters. The causes are limits of Herdr, not bugs in the viewers. Measured on 2026-12-15
+with herdr-core 0.1.23:
+
+1. The core does not answer the kitty graphics capability query, so a viewer that asks
+   concludes that there are no graphics.
+2. The core reports the pane's size in pixels as 0x0.
+3. Large images are dropped: a 3 MB image showed, a 12 MB one did not and removed the
+   images already on screen. fancy-cat sends about 10 MB of raw pixels per page.
+
+A later Herdr may lift them.
 
 ## License
 
