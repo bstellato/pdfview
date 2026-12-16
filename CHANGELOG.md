@@ -3,13 +3,14 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
-## Unreleased
+## 0.3.0 (2026-12-16)
 
+- LaTeX forward search: from the line under the cursor in your editor to its place in the PDF, highlighted. The editor runs `pdfview --synctex-forward LINE:COLUMN:FILE.tex FILE.pdf`.
 - LaTeX backward search: a double-click opens the source line in the Neovim that has the project open with vimtex, or in the editor that `PDFVIEW_EDITOR` names.
+- The README explains [how to set up both](https://github.com/bstellato/pdfview#latex-forward-and-backward-search), with vimtex and other editors.
+- Changed keys: during a search, `n` goes to the next match and `N` to the one before, also within a page. `:noh` ends the search, and `n` turns pages again. Until now `n` always turned the page, and `N` went to the next page with a match.
+- Search matches are light blue instead of yellow, the current one is darker, and the text under them keeps its contrast.
 - Clicks are exact to the pixel in terminals that report it (Herdr does), instead of to the cell.
-- After a search, `n` goes to the next match and `N` to the one before, also within a page; the current match is darker. `:noh` ends the search, and `n` turns pages again. Until now `N` went to the next page with a match.
-- Search matches are highlighted in light blue instead of yellow, and the text under them keeps its contrast.
-- LaTeX forward search: `pdfview --synctex-forward LINE:COLUMN:FILE.tex FILE.pdf` shows a source line in the viewer that has the PDF open, and highlights it. The README has the setup for Neovim with vimtex.
 - Memory no longer grows with every page visited: a long scanned document could take several gigabytes.
 
 ## 0.2.1 (2026-12-16)
