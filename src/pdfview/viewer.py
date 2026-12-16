@@ -569,7 +569,8 @@ class Viewer:
     def wheel(self, way, sideways=False):
         """One wheel event, down or right (1), up or left (-1): a few rows or columns.
 
-        No hand moves in a straight line: a swipe keeps the direction it started in. At the edge of the page, it takes a quarter of the pane to turn it: a swipe on a trackpad
+        No hand moves in a straight line, so a swipe keeps the direction it started in.
+        At the edge of the page, it takes a quarter of the pane to turn it: a swipe on a trackpad
         is many events, and would skip pages otherwise."""
         self.hints, self.count = None, ""
         was_sideways, at = self.swipe
