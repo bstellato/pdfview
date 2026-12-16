@@ -18,7 +18,7 @@ from pdfview import remote, term
 from pdfview.synctex import Place
 
 TIMEOUT = 10             # seconds to wait for the program to react; generous for CI machines
-ROWS, COLS = 41, 120       # 40 rows of page at 20 px, 10 px cells: a 600x800 page fills 60x40 cells
+ROWS, COLS = 42, 120       # 40 rows of page at 20 px, 10 px cells: a 600x800 page fills 60x40 cells
 
 
 class Session:
@@ -51,18 +51,19 @@ class Session:
     def status(self):
         text = re.sub(rb"\x1b_G[^\x1b]*\x1b\\", b"", self.buf)
         text = re.sub(rb"\x1b\]8;;[^\x1b]*\x1b\\", b"", text)
-        lines = re.findall(rb"\x1b\[%d;1H(.*?)\x1b\[m" % ROWS, text, re.DOTALL)
-        return re.sub(rb"\x1b\[[0-9;]*m", b"", lines[-1]).decode() if lines else ""
+        bars = re.findall(rb"\x1b\[%d;1H(.*?)\x1b\[m" % (ROWS - 1), text, re.DOTALL)
+        messages = re.findall(rb"\x1b\[%d;1H\x1b\[m([^\x1b]*(?:\x1b\[2?4m[^\x1b]*)*)" % ROWS, text)
+        return re.sub(rb"\x1b\[[0-9;]*m", b"", b"".join(bars[-1:] + messages[-1:])).decode(errors="replace")
 
     def expect(self, *texts, timeout=TIMEOUT):
-        """Wait until the bottom line shows every text; fail with the line if it never does."""
+        """Wait until the bar and the message row show every text; fail with both if they never do."""
         end = time.time() + timeout
         while True:
             self.pump()
             status = self.status()
             if all(t in status for t in texts):
                 return self
-            assert time.time() < end, f"wanted {texts} on the bottom line, got: {status!r}"
+            assert time.time() < end, f"wanted {texts} in the bar or below it, got: {status!r}"
 
     def expect_output(self, *chunks, timeout=TIMEOUT):
         """Wait until everything written since the last send contains every chunk."""
@@ -159,7 +160,7 @@ def test_click_outside_links_does_nothing(view):
 def test_click_external_link_copies_and_shows_url(view):
     view.send(click(43, 25)).expect("https://example.org/x", " 1:5 ")
     view.expect_output(b"\x1b]52;c;aHR0cHM6Ly9leGFtcGxlLm9yZy94\x07",      # clipboard
-                       b"\x1b]8;;https://example.org/x\x1b\\")              # hyperlink on the bottom line
+                       b"\x1b]8;;https://example.org/x\x1b\\")              # hyperlink on the last line
 
 
 def test_hints(view):
@@ -206,9 +207,9 @@ def test_missing_file_exits_cleanly(tmp_path):
 # --- what only the whole program shows ---------------------------------------------
 def test_resize_redraws_at_the_new_size(view):
     view.mark = len(view.buf)
-    view.resize(21, 60)                       # 20 rows of page: the 3:4 page becomes 30x20 cells
+    view.resize(22, 60)                       # 20 rows of page: the 3:4 page becomes 30x20 cells
     view.expect_output(b"\x1b_Ga=T,f=100,i=", b",c=30,r=20,C=1,q=2,m=")
-    view.send("n").expect_output(b"\x1b[21;1H")     # the status line moved to the new last row
+    view.send("n").expect_output(b"\x1b[21;1H", b"\x1b[22;1H")     # the bar and the messages moved along
 
 
 def test_reload_when_the_file_changes(tmp_path, sample):

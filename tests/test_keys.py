@@ -5,14 +5,14 @@ import re
 import pdfgen
 import pytest
 
-from pdfview import synctex, term, viewer
+from pdfview import statusline, synctex, term, viewer
 from pdfview.document import Document
 from pdfview.synctex import Place
 from pdfview.viewer import Viewer
 
 
 class Fake:
-    def __init__(self, doc, size=(120, 41), **kw):
+    def __init__(self, doc, size=(120, 42), **kw):       # 40 rows of page
         self.out = []
         self.now = 1000.0                             # the viewer's clock; a test moves it
         self.v = Viewer(doc, write=self.out.append, term_size=lambda: self.size, clock=lambda: self.now, **kw)
@@ -386,7 +386,7 @@ def test_draw_writes_one_frame(f):
     out = f.written()
     assert out.startswith(term.SYNC_BEGIN + term.DELETE_IMAGES + term.CLEAR)
     assert term.move(1, 31) + b"\x1b_Ga=T" in out
-    assert out.endswith(b"\x1b[m" + term.SYNC_END)
+    assert out.endswith(term.move(42, 1) + statusline.message(f.v.status(), 120).encode() + term.SYNC_END)
     assert out.count(b"\x1b_Ga=T,") == 1 and term.move(41, 1) in out
 
 
@@ -397,7 +397,7 @@ def test_title_names_the_file_and_page_and_is_sent_only_when_it_changes(sample):
     fake.out.clear()
     fake.keys("i", "G")
     fake.v.draw()
-    assert b"\x1b]2;" not in fake.written()           # the page is on the bottom line, not in the title
+    assert b"\x1b]2;" not in fake.written()           # the page is in the bar, not in the title
 
 
 def test_file_info_on_opening_and_on_demand(sample, monkeypatch):
@@ -425,6 +425,28 @@ def test_typing_redraws_only_the_status_line(f):
     f.out.clear()
     f.v.draw_status()
     assert f.written().startswith(term.move(41, 1)) and b"\x1b_G" not in f.written()
+
+
+def test_the_bar_stays_and_messages_go_below_it(f):
+    def drawn():
+        f.out.clear()
+        f.v.draw_status()
+        return f.written().split(term.move(42, 1))
+
+    quiet, _ = drawn()
+    f.keys("\x0f")                                    # nothing to go back to
+    bar, below = drawn()
+    assert bar == quiet and bar.startswith(term.move(41, 1)) and b"no more jumps" in below
+    f.keys("5")                                       # a count, as it is typed
+    assert b"no more jumps" not in drawn()[1] and b"5 " in drawn()[1]
+
+
+@pytest.mark.parametrize("lines", [1, 2, 3])
+def test_tiny_panes_show_the_bar(f, lines):
+    f.size = (80, lines)
+    f.v.draw()
+    assert term.move(max(1, lines - 1), 1) + b"\x1b[0;1;" in f.written() and f.v.lay.box_rows == 1
+    assert (term.move(lines, 1) + b"\x1b[m" in f.written()) == (lines > 1)
 
 
 def test_replies_update_cell_size_and_colors(f):
@@ -697,7 +719,7 @@ def test_contents_redraw_after_a_resize(f):
     f.size = (60, 20)
     f.out.clear()
     f.v.draw()
-    assert f.written().count(term.CLEAR_LINE) == 19 and len(f.v.rows) == 20
+    assert f.written().count(term.CLEAR_LINE) == 18 and len(f.v.rows) == 19
     f.keys("q")
     f.out.clear()
     f.v.draw()

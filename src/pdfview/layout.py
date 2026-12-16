@@ -7,7 +7,7 @@ ZOOM_MIN, ZOOM_MAX = 0.25, 8.0
 @dataclass(frozen=True)
 class Layout:
     cols: int              # pane width in cells
-    rows: int              # rows available to the page (the pane minus the status line)
+    rows: int              # rows available to the page (see page_rows)
     col0: int              # top-left cell of the page box, 1-based
     row0: int
     box_cols: int          # page box size in cells
@@ -66,13 +66,18 @@ class Layout:
                 self.view_h / self.full_h * page_h / self.box_rows)
 
 
+def page_rows(lines):
+    """The rows of a pane left for the page: the last two are the bar and the message row, as in Neovim."""
+    return max(1, lines - 2)
+
+
 def compute(cols, lines, cell, page_size, zoom=1.0, fit_width=False, ox=0.0, oy=0.0):
     """Lay out a page in a pane.
 
-    cols, lines: pane size in cells, including the status line.
+    cols, lines: pane size in cells, including the bar and the message row.
     cell: (height, width) of a cell in pixels. page_size: (width, height) in points.
     """
-    rows = max(1, lines - 1)
+    rows = page_rows(lines)
     cols = max(1, cols)
     ch, cw = cell
     pane_w, pane_h = cols * cw, rows * ch

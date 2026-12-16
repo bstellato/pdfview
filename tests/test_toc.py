@@ -163,7 +163,7 @@ def test_scrolling_keeps_the_cursor_in_view():
         assert any("▌" in line for line in c.lines(60, height, 50, True))
 
 
-# --- the bottom line -------------------------------------------------------------
+# --- the bar ---------------------------------------------------------------------
 def test_fit_counts_columns():
     assert fit("abc", 3) == "abc" and fit("abcd", 3) == "ab…" and fit("abcd", 0) == ""
     assert cells("é") == 1 and cells("é") == 1 and cells("最") == 2
@@ -171,7 +171,7 @@ def test_fit_counts_columns():
 
 
 @pytest.mark.parametrize("cols", range(30, 140))
-def test_section_on_the_bottom_line_is_shortened_first(cols):
+def test_section_in_the_bar_is_shortened_first(cols):
     status = Status("NORMAL", "", 3, 37, 1.0, section="量子 A long section title that goes on and on")
     bar = "".join(t for _, t in segments(status, cols))
     assert cells(bar) == cols and bar.endswith(" 3:37 ")

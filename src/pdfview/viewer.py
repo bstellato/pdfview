@@ -2,8 +2,9 @@
 
 Made for Herdr panes: every page goes out as one compressed PNG (small, also
 with the app on another machine), and nothing depends on the terminal answering
-a graphics capability query. The bottom line follows the nvim lualine theme
-(Herdr graphite / paper palettes, picked from the pane's background).
+a graphics capability query. The bar follows the nvim lualine theme (Herdr
+graphite / paper palettes, picked from the pane's background). Messages and
+typing go in the row below it, as in nvim.
 
   n space right PgDn   next page          p left PgUp   previous page
   <count> g / Enter    go to page         g / G         first / last page
@@ -25,7 +26,7 @@ a graphics capability query. The bottom line follows the nvim lualine theme
   q                    quit
 
 A link that leaves the document is copied to the clipboard and shown on the
-bottom line, where the terminal can open it.
+last line, where the terminal can open it.
 
 Environment:
   PDFVIEW_QUALITY      image pixels per display pixel (default 1, or 2 on a low-density display)
@@ -132,7 +133,7 @@ class Viewer:
         self.dark = False                # recolor the page (toggle with `d`)
         self.count, self.msg, self.url, self.query = "", "", "", ""
         self.msg = self.file_info()      # shown until the first key, as vim does on opening a file
-        self.input = None                # [":" or "/", text] while typing on the bottom line
+        self.input = None                # [":" or "/", text] while typing on the last line
         self.contents = None             # the table of contents, once it was opened
         self.in_contents = False         # it is on screen instead of the page
         self.rows = None                 # what each line of it shows; None: the page is on screen
@@ -383,7 +384,7 @@ class Viewer:
         return toc.current(outline, self.page)
 
     def title(self):
-        """Like `nvim README.md`: the program and the file without its folders. The page is on the bottom line."""
+        """Like `nvim README.md`: the program and the file without its folders. The page is in the bar."""
         return f"pdfview {os.path.basename(self.doc.path)}"
 
     def file_info(self):
@@ -398,10 +399,10 @@ class Viewer:
         return self.clock() - self.turned_at < FLIP_SECONDS
 
     def draw(self):
-        """Draw the page and the bottom line.
+        """Draw the page and the two rows below it.
 
         A rough page comes first when pages go by quickly, or when the terminal has only that one.
-        When the link cannot keep up, only the bottom line changes: the page follows once there is
+        When the link cannot keep up, only the bar changes: the page follows once there is
         room, and pages passed in the meantime are never sent."""
         if self.title() != self.shown_title:
             self.shown_title = self.title()
@@ -435,7 +436,7 @@ class Viewer:
             out += [term.move(lay.row0, lay.col0), self.show(png, lay)]
         else:
             self.msg = "could not render this page"
-        out += [term.move(lay.rows + 1, 1), statusline.render(self.status(), lay.cols).encode(), term.SYNC_END]
+        out += [self.bottom(), term.SYNC_END]
         self.write(b"".join(out))
         self.active_at = self.clock()
         self.trace.log("draft" if self.drafted else "place" if known else "send", self.page, render_ms=render_ms,
@@ -444,7 +445,7 @@ class Viewer:
     def draw_contents(self):
         """The table of contents in place of the page. The terminal keeps the page's image, so closing is instant."""
         cols, lines = self.term_size()
-        height = max(1, lines - 1)
+        height = layout.page_rows(lines)
         out = [term.SYNC_BEGIN]
         if self.rows is None:
             held = self.held.get(self.shown)
@@ -455,7 +456,7 @@ class Viewer:
         out += [term.move(n, 1) + row.encode() + term.CLEAR_LINE
                 for n, row in enumerate(rows, 1) if row != before[n]]
         self.rows = [(cols, height), *rows]
-        out += [term.move(lines, 1), statusline.render(self.status(), cols).encode(), term.SYNC_END]
+        out += [self.bottom(), term.SYNC_END]
         self.write(b"".join(out))
         self.active_at = self.clock()
 
@@ -492,9 +493,15 @@ class Viewer:
         self.linked = runs
         return b"".join(out)
 
-    def draw_status(self):
+    def bottom(self):
+        """The bytes of the last two rows: the bar, and below it messages and typing."""
         cols, lines = self.term_size()
-        self.write(term.move(lines, 1) + statusline.render(self.status(), cols).encode())
+        status = self.status()
+        bar = term.move(max(1, lines - 1), 1) + statusline.render(status, cols).encode()
+        return bar if lines < 2 else bar + term.move(lines, 1) + statusline.message(status, cols).encode()
+
+    def draw_status(self):
+        self.write(self.bottom())
 
     # --- actions ----------------------------------------------------------
     def goto(self, n, top=0.0):
@@ -605,12 +612,12 @@ class Viewer:
             self.msg = "this file has no table of contents"
             return
         self.contents = self.contents or toc.Contents(self.doc.outline())
-        self.contents.open(self.section(), max(1, self.term_size()[1] - 1))
+        self.contents.open(self.section(), layout.page_rows(self.term_size()[1]))
         self.in_contents = True
 
     def contents_key(self, k, mouse):
         """A key or a mouse event while the table of contents is on screen."""
-        height = max(1, self.term_size()[1] - 1)
+        height = layout.page_rows(self.term_size()[1])
         if mouse and mouse.button in (64, 65):
             k = toc.UP[1] if mouse.button == 64 else toc.DOWN[1]
         if mouse and k not in (toc.UP[1], toc.DOWN[1]):
@@ -685,7 +692,7 @@ class Viewer:
         return True
 
     def typing(self, k):
-        """Bottom-line input for : and /. Returns False to quit."""
+        """Input for : and / on the last line. Returns False to quit."""
         kind, text = self.input
         if k in ("\r", "\n"):
             self.input = None

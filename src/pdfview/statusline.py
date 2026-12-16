@@ -1,4 +1,4 @@
-"""The bottom line, in the shape and colors of the nvim lualine bar. Pure text in, text out."""
+"""The bar, in the shape and colors of the nvim lualine bar, and the message row below it. Pure text in, text out."""
 import unicodedata
 from dataclasses import dataclass
 
@@ -20,14 +20,14 @@ BAR = "│"
 @dataclass(frozen=True)
 class Status:
     mode: str              # a key of MODES
-    text: str              # middle part: message or typed input; empty: the section
+    text: str              # for the message row: a message or what is being typed
     page: int
     pages: int
     zoom: float
     fit_width: bool = False
     dark_page: bool = False
     dark_pane: bool = True
-    section: str = ""      # shortened to the room there is, before anything else has to go
+    section: str = ""      # in the bar, shortened to the room there is
     url: str = ""          # if it appears in text, it becomes a terminal hyperlink
 
 
@@ -70,53 +70,53 @@ def shorten(url, n):
     return url[:n - 1 - tail] + "\u2026" + url[len(url) - tail:]
 
 
-def segments(s, cols):
-    """The bar as (style, text) pairs: 'a' mode block, 'b' percent block, 'c' plain, 'u' the URL. Exactly cols wide.
+def width(parts):
+    return sum(cells(text) for _, text in parts)
 
-    A URL that does not fit is shortened in the middle, never cut off: the 'u' part
-    becomes a hyperlink to the whole URL, and a cut-off one would be opened as it reads."""
+
+def segments(s, cols):
+    """The bar as (style, text) pairs: 'a' mode block, 'b' percent block, 'c' plain. Exactly cols wide."""
     view = f"fit-{'width' if s.fit_width else 'page'} {BAR} {round(s.zoom * 100)}%"
     if s.dark_page:
         view = f"dark {BAR} {view}"
-    left = [("a", f" {s.mode} "), ("c", f" {s.text}")]
+    left = [("a", f" {s.mode} ")]
     right = [("c", f"{view} "), ("b", f" {round(100 * s.page / s.pages)}% "), ("a", f" {s.page}:{s.pages} ")]
-
-    def width(parts):
-        return sum(cells(t) for _, t in parts)
-
-    if not s.text:
-        left[1] = ("c", f" {fit(s.section, max(12, cols - width(left + right) - 1))}")
-    if cols - width(left[:1] + right[1:]) < 10:                    # narrow pane: mode, percent, page
-        left, right = left[:1], right[1:]
+    if cols - width(left + right[1:]) < 10:                        # narrow pane: mode, percent, page
+        right = right[1:]
         while width(left + right) > cols and right:
             right = right[1:]
         if width(left) > cols:
             left = [("a", left[0][1][:cols])]
     else:
-        if width(left + right) > cols:
-            right = right[1:]                                       # drop the view part first
-        over = width(left + right) - cols
-        before, found, after = left[1][1].partition(s.url) if s.url else (left[1][1], "", "")
-        if found:                                                   # then shorten the URL in the message
-            label = shorten(s.url, len(s.url) - max(0, over))
-            left[1:] = [("c", before), ("u", label), ("c", after)]
-        elif over > 0:                                              # or the message itself
-            left[1] = ("c", left[1][1][:max(0, len(left[1][1]) - over)])
-        over = width(left + right) - cols
-        if over > 0:                                                # still too wide: give up on the URL
-            left[1:] = [("c", "".join(t for _, t in left[1:])[:max(0, width(left[1:]) - over)])]
-    pad = cols - width(left + right)
-    return left + [("c", " " * pad)] + right
+        if cols - width(left + right) < min(12, cells(s.section)) + 2:
+            right = right[1:]                                      # the view goes before most of the section does
+        left.append(("c", f" {fit(s.section, cols - width(left + right) - 2)}"))
+    return left + [("c", " " * (cols - width(left + right)))] + right
+
+
+def message(s, cols):
+    """The row below the bar: a message or what is being typed, like Neovim's. Exactly cols wide.
+
+    A URL that does not fit is shortened in the middle, never cut off: what shows is a hyperlink
+    to the whole URL, and the terminal would open a cut-off one as it reads."""
+    before, url, after = s.text.partition(s.url) if s.url else (s.text, "", "")
+    room = cols - cells(before + after)
+    if url and room >= min(8, len(url)):
+        label = shorten(url, room)
+        text = before + term.hyperlink(url, f"\x1b[4m{label}\x1b[24m") + after
+        used = cols - room + len(label)
+    else:
+        text = s.text
+        while text.endswith(CURSOR) and cells(text) > cols:
+            text = text[1:]                                        # typing: the end is what matters
+        text = fit(text, cols)
+        used = cells(text)
+    return "\x1b[m" + text + " " * (cols - used)
 
 
 def render(s, cols):
-    """The bar with colors, ready to write at the start of the last row."""
+    """The bar with colors, ready to write at the start of its row."""
     p = PALETTES["dark" if s.dark_pane else "light"]
     styles = {"a": sgr(p["base00"], p[MODES[s.mode]], True), "b": sgr(p["base05"], p["base01"]),
               "c": sgr(p["base04"], p["base00"])}
-    out = []
-    for style, text in segments(s, cols):
-        if style == "u":
-            style, text = "c", term.hyperlink(s.url, f"\x1b[4m{text}\x1b[24m")
-        out.append(styles[style] + text)
-    return "".join(out) + "\x1b[m"
+    return "".join(styles[style] + text for style, text in segments(s, cols)) + "\x1b[m"
