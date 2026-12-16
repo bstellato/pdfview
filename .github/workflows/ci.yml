@@ -48,7 +48,7 @@ jobs:
         shell: bash
         run: |
           [ -f coverage.md ] && cat coverage.md >> "$GITHUB_STEP_SUMMARY" || true
-          uv pip list 2>/dev/null | grep -i -E "^(pymupdf|pytest) " >> "$GITHUB_STEP_SUMMARY" || true
+          uv pip list 2>/dev/null | grep -i -E "^(pypdfium2|pillow|pytest) " >> "$GITHUB_STEP_SUMMARY" || true
 
   # One stable check name to require on main, whatever the matrix becomes.
   ci:
