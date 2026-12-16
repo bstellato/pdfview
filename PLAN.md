@@ -170,14 +170,19 @@ Goal: `brew install pdfview` works on a Mac with nothing else set up.
   and let a workflow build the release from the tag (`release.yml`). A formula needs
   a fixed version and checksum to point at. Pull requests that touch the version or
   the changelog run the build too, without publishing.
-- [ ] **Own tap.** A `bstellato/homebrew-tap` repository with a `pdfview`
-  formula: `brew install bstellato/tap/pdfview`. The formula installs into its
-  own Python environment, so it does not depend on `uv` or the user's Python.
-- [ ] **Formula checks in CI.** `brew audit --strict`, `brew install` from the
-  formula, and `brew test` (open a generated PDF, check the first frame) on a
-  macOS runner, on every change to the formula and on every release.
-- [ ] **Automatic bumps.** The release workflow opens a pull request on the tap
-  with the new version and checksum.
+- [x] **Own tap.** [bstellato/homebrew-tap](https://github.com/bstellato/homebrew-tap)
+  with a `pdfview` formula: `brew install bstellato/tap/pdfview`. It installs into
+  its own Python environment, so it does not depend on `uv` or the user's Python.
+  The formula names the wheels that the release's `uv.lock` names: pypdfium2's source
+  package would download PDFium during the build. Apple silicon only, because Homebrew
+  has no prebuilt Python for Intel Macs anymore.
+- [x] **Formula checks in CI.** `brew style`, `brew audit --strict`, `brew install`, and
+  `brew test` (open a PDF, wait for the first page) on a macOS runner, on every change
+  to the tap and weekly.
+- [x] **Automatic updates.** The tap looks for a new release once a day and commits the
+  new formula when it installs and passes its test. No pull request and no token: the
+  tag is the decision. GitHub pauses schedules after 60 quiet days; then start the
+  Update workflow by hand.
 - [ ] **homebrew-core later.** Core asks for a stable release history and a
   minimum of public interest (stars, forks, watchers), and it builds every
   dependency from source. Apply once the tool has both; until then the tap is
@@ -190,4 +195,4 @@ Goal: `brew install pdfview` works on a Mac with nothing else set up.
 
 - Text selection on the page.
 - Two-page and continuous-scroll layouts.
-- A hook in the dotfiles (Brewfile entry once the tap exists, opener for PDF links agents print).
+- A hook in the dotfiles (Brewfile entry, opener for PDF links agents print).

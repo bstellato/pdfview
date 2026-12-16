@@ -18,9 +18,17 @@ every page as one compressed PNG (0.2 to 1.5 MB), and keeps each image under
 
 ## Install
 
+On a Mac with Apple silicon:
+
 ```sh
-uv tool install git+https://github.com/bstellato/pdfview    # puts `pdfview` on the PATH
+brew install bstellato/tap/pdfview
 pdfview paper.pdf [page]
+```
+
+Anywhere else, or for the newest code on `main`:
+
+```sh
+uv tool install git+https://github.com/bstellato/pdfview
 ```
 
 From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
@@ -111,7 +119,9 @@ every image a session sends.
 To release: set the version with `uv version X.Y.Z`, add its section to
 [CHANGELOG.md](CHANGELOG.md), and merge that. Then tag the commit on `main`
 (`git tag vX.Y.Z && git push origin vX.Y.Z`). A workflow tests the tag, builds it, and
-publishes the GitHub release with the changelog section as its notes.
+publishes the GitHub release with the changelog section as its notes. The
+[Homebrew tap](https://github.com/bstellato/homebrew-tap) picks it up within a day, or
+at once with `gh workflow run update.yml --repo bstellato/homebrew-tap`.
 
 The roadmap is in [PLAN.md](PLAN.md).
 
