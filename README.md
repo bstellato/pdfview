@@ -2,6 +2,11 @@
 
 A PDF viewer for the terminal, made for [Herdr](https://herdr.dev) panes.
 
+![pdfview turning pages, searching, zooming, and following links in a terminal](https://github.com/user-attachments/assets/be60b770-7fd6-4a69-b032-ad0a9407e459)
+
+<sub>On screen: [Convex Optimization](https://web.stanford.edu/~boyd/cvxbook/) by Boyd and
+Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
+
 It shows each page as an image through the kitty graphics protocol. Viewers such
 as fancy-cat and tdf do not work in a Herdr pane (app plus herdr-core), for three
 reasons found on 2026-12-15 with hc 0.1.23:
