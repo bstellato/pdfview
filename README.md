@@ -55,8 +55,10 @@ paper palettes) and picks the palette from the pane's background.
 
 ## Known limits
 
-- The first view of a page you jump to still has to travel. The next and previous
-  pages are sent while you read, so turning to them sends nothing.
+- The first view of a page you jump to still has to travel. The next ten pages and
+  the previous one are sent while you read, so turning to them sends nothing. The
+  far ones are rough and sharpen when you stop. On a slow link, pages you scroll
+  past may be skipped.
 - If the screen ever looks wrong, `r` redraws it from scratch. `PDFVIEW_AHEAD=0`
   turns sending ahead off.
 - `PDFVIEW_QUALITY` sets image pixels per display pixel. The default is 1 on a

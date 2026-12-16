@@ -13,6 +13,8 @@ import time
 
 import pytest
 
+from pdfview import term
+
 TIMEOUT = 10             # seconds to wait for the program to react; generous for CI machines
 ROWS, COLS = 41, 120       # 40 rows of page at 20 px, 10 px cells: a 600x800 page fills 60x40 cells
 
@@ -310,6 +312,22 @@ def test_title_names_the_file(view):
 def test_next_page_is_sent_ahead_and_then_only_placed(view):
     view.expect_output(b"\x1b_Ga=t,f=100,i=2,q=2,m=")            # page 2, while page 1 is read
     view.settle()
-    view.send("n").expect(" 2:5 ").expect_output(b"\x1b_Ga=p,i=2,c=60,r=40,C=1,q=2\x1b\\")
+    view.send("n").expect(" 2:5 ").expect_output(b"\x1b_Ga=p,i=2,c=60,r=40,C=1,q=1\x1b\\")
     turn = view.buf[view.mark:view.buf.index(b"\x1b[?2026l", view.mark)]
     assert b"\x1b_Ga=T" not in turn and b"\x1b[2J" not in turn and len(turn) < 1500
+
+
+def test_a_receipt_that_comes_after_quitting_does_not_reach_the_shell(view):
+    def answer(n):
+        os.write(view.fd, b"\x1b_Gi=%d;OK\x1b\\" % (term.RECEIPT + n))
+
+    asked = re.compile(rb"\x1b_Gi=(\d+),s=1,v=1,a=q")
+    answer(0)                                                   # this terminal answers, so more pages come
+    view.settle()
+    last = int(asked.findall(view.buf)[-1]) - term.RECEIPT
+    view.send("q").expect_output(b"\x1b[?1049l")
+    assert not view.exited(0.3)                                  # the pane is restored; it waits for the rest
+    answer(last)
+    assert view.exited()
+    view.pump()
+    assert b"^[_G" not in view.buf                               # what a shell would echo

@@ -5,6 +5,7 @@ the top left, the page as it is displayed (rotation applied). PDFium itself
 works in page space (origin bottom left, unrotated); the conversion lives here.
 """
 import ctypes
+import io
 import os
 import struct
 import zlib
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
-from PIL import ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 HINT_KEYS = "asdfghjklqwertyuiopzxcvbnm"
 HIGHLIGHT = (255, 217, 51)
@@ -60,6 +61,15 @@ def png_encode(image):
     header = struct.pack(">IIBBBBB", w, h, 8, 2 if channels == 3 else 0, 0, 0, 0)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
             + chunk(b"IDAT", zlib.compress(raw_rows, 3)) + chunk(b"IEND", b""))
+
+
+def png_rough(image):
+    """An image in 16 colors: a third of the bytes, for a page that is only passing by."""
+    # This method keeps the paper's exact color; the faster octree shifts it, and the page would flicker.
+    few = image.quantize(16, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE)
+    out = io.BytesIO()
+    few.save(out, "PNG", compress_level=6)
+    return out.getvalue()
 
 
 class Document:
@@ -231,12 +241,12 @@ class Document:
         return None
 
     # --- rendering ------------------------------------------------------------
-    def render(self, n, scale, clip, colors=None, query="", hints=False):
+    def render(self, n, scale, clip, colors=None, query="", hints=False, rough=False):
         """PNG bytes of a page region.
 
         scale: pixels per point, one number or (across, down). clip: x0, y0, x1, y1 in view space.
         colors: (paper, ink) RGB tuples to recolor white and black, or None.
-        query: text whose matches are highlighted. hints: draw link labels.
+        query: text whose matches are highlighted. hints: draw link labels. rough: few colors, few bytes.
         """
         w, h = self.size(n)
         x0, y0 = max(0.0, clip[0]), max(0.0, clip[1])
@@ -263,6 +273,8 @@ class Document:
         if colors:
             paper, ink = colors
             image = image.point([round(ink[c] + (paper[c] - ink[c]) * v / 255) for c in range(3) for v in range(256)])
+        if rough:
+            return png_rough(image)
         # A page without color goes out as grayscale: the same picture in about half the bytes.
         return png_encode(image.convert("L") if is_gray(image) else image)
 

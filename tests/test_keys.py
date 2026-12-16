@@ -436,9 +436,12 @@ def test_quality_from_the_environment(monkeypatch):
 def test_preload_renders_neighbors_one_per_tick(f):
     f.keys("3", "g")
     f.v.draw()
+    assert f.v.preload() is False                     # the keys have not rested yet
+    f.now += 1
     before = len(f.v.cache)
-    assert f.v.preload() is True and len(f.v.cache) == before + 1     # page 4
-    assert f.v.preload() is True and len(f.v.cache) == before + 2     # page 2
+    for i in range(1, 4):
+        assert f.v.preload() is True and len(f.v.cache) == before + i
+    assert [(view[0], view[-1]) for view in list(f.v.cache)[before:]] == [(4, False), (5, True), (2, False)]
     assert f.v.preload() is False
     assert f.v.page == 3 and f.v.oy == 0.0                            # view untouched
 
