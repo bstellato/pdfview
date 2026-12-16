@@ -16,7 +16,7 @@ a graphics capability query. The bottom line follows the nvim lualine theme
                        Enter or a click jumps, q closes
   Ctrl-o / Tab         back / forward after a jump
   Ctrl-g               show the file's path and page count (also :f)
-  /                    search text        N             next match
+  /                    search text        n N           next / previous match, until :noh
   d                    dark page on / off (recolor paper and ink to the pane)
   t                    page text in less (select and copy there)
   r                    reload (also automatic when the file changes)
@@ -132,6 +132,7 @@ class Viewer:
         self.in_contents = False         # it is on screen instead of the page
         self.rows = None                 # what each line of it shows; None: the page is on screen
         self.picked = None               # the heading last jumped to
+        self.hit = None                  # (page, index) of the match last gone to
         self.mark = None                 # (page, box) of the source line an editor asked for
         self.mailbox = None              # where editors ask, while the viewer runs
         self.hints = None                # typed label prefix while link labels are shown
@@ -175,7 +176,8 @@ class Viewer:
         size = self.doc.size(self.page)
         colors = self.page_colors() if self.dark else None
         mark = self.mark[1] if self.mark and self.mark[0] == self.page else None
-        return (self.page, lay.scale(*size, q, MAX_PIXELS), lay.clip(*size), colors, self.query,
+        hit = self.hit[1] if self.hit and self.hit[0] == self.page else None
+        return (self.page, lay.scale(*size, q, MAX_PIXELS), lay.clip(*size), colors, self.query, hit,
                 self.hints is not None, mark, rough)
 
     def ready(self, lay, rough=False):
@@ -507,6 +509,14 @@ class Viewer:
             self.back.append(here)
             self.forward.clear()
 
+    def reveal(self, page, box):
+        """Go to a rectangle on a page, and pan only when it is not in view."""
+        size = self.doc.size(page)
+        lay = layout.compute(*self.term_size(), self.cell, size, self.zoom, self.fit_width)
+        self.ox = layout.reveal(box[0] / size[0], self.ox, lay.view_w / lay.full_w, margin=0.1)
+        self.jump(page, layout.reveal(box[1] / size[1], self.oy if page == self.page else None,
+                                      lay.view_h / lay.full_h))
+
     def show_place(self, place):
         """Go to the place an editor asked for (SyncTeX forward search) and highlight it."""
         if self.doc.changed():                        # compiled just now: the place is in the new file
@@ -516,14 +526,11 @@ class Viewer:
             self.msg = f"{place.source} is on page {place.page}, which this file does not have"
             return
         self.input, self.hints, self.count, self.url, self.in_contents = None, None, "", "", False
-        box, top = self.doc.typeset_to_view(place.page, place.box), None
+        box = self.doc.typeset_to_view(place.page, place.box)
         if box:
-            size = self.doc.size(place.page)
-            lay = layout.compute(*self.term_size(), self.cell, size, self.zoom, self.fit_width)
-            pan = self.oy if place.page == self.page else None
-            self.ox = layout.reveal(box[0] / size[0], self.ox, lay.view_w / lay.full_w, margin=0.1)
-            top = layout.reveal(box[1] / size[1], pan, lay.view_h / lay.full_h)
-        self.jump(place.page, top)
+            self.reveal(place.page, box)
+        else:
+            self.jump(place.page)
         self.mark = (place.page, box) if box else None
         self.msg = f"{place.source}  (Ctrl-o back)"
 
@@ -596,22 +603,38 @@ class Viewer:
             self.jump(went.page, self.doc.heading_top(went))
         return True
 
-    def find(self, start):
+    def search(self, query):
+        """Set the text to highlight; the next find() starts from what is on screen."""
+        self.query, self.hit = query, None
+
+    def find(self, step=1):
+        """Go to the next match (step 1) or the one before (-1), around the end of the file."""
         if not self.query:
             return
-        n = self.doc.find(self.query, start)
-        if n is None:
-            self.msg, self.query = f"/{self.query}  not found", ""
-        else:
-            self.jump(n)
-            self.msg = f"/{self.query}  page {n}  (N next)"
+        page, hits = self.page, self.doc.matches(self.page, self.query)
+        if self.hit and self.hit[0] == page:
+            i = self.hit[1] + step
+        else:                                         # like a cursor at the top of what shows
+            top = self.oy * self.doc.size(page)[1]
+            i = next((k for k, rects in enumerate(hits) if rects[0][3] > top), len(hits)) - (step < 0)
+        if not 0 <= i < len(hits):
+            page = self.doc.find(self.query, page + step, step)
+            if page is None:
+                self.msg = f"/{self.query}  not found"
+                self.search("")
+                return
+            hits = self.doc.matches(page, self.query)
+            i = 0 if step > 0 else len(hits) - 1
+        self.hit = page, i
+        self.reveal(page, hits[i][0])
+        self.msg = f"/{self.query}  {i + 1} of {len(hits)} on page {page}"
 
     def reload(self):
         self.doc.load()
         self.cache.clear()
         self.page = max(1, min(self.page, self.doc.pages))
         self.msg = "reloaded"
-        self.contents = self.mark = None              # they may have changed
+        self.contents = self.mark = self.hit = None   # they may have changed
         if self.in_contents:
             self.in_contents = False
             self.open_contents()
@@ -633,7 +656,8 @@ class Viewer:
         elif text == "toc":
             self.open_contents()
         elif text in ("noh", "nohlsearch"):
-            self.query, self.mark = "", None
+            self.search("")
+            self.mark = None
         elif text:
             self.msg = f"E492: Not a command: {text}"
         return True
@@ -645,8 +669,9 @@ class Viewer:
             self.input = None
             if kind == ":":
                 return self.command(text)
-            self.query = text or self.query
-            self.find(self.page)
+            if text:
+                self.search(text)
+            self.find()
         elif k in ("\x1b", "\x03"):
             self.input = None
         elif k in ("\x7f", "\x08"):
@@ -697,6 +722,8 @@ class Viewer:
             self.history(self.back, self.forward)
         elif k == "\t":
             self.history(self.forward, self.back)
+        elif k in ("n", "N") and self.query:
+            self.find(1 if k == "n" else -1)
         elif k in ("n", " ", "\x1b[C", "\x1b[6~"):
             self.goto(self.page + 1)
         elif k in ("p", "\x1b[D", "\x1b[5~", "\x7f"):
@@ -731,8 +758,6 @@ class Viewer:
             self.ox -= step
         elif k == "r":
             self.reload()
-        elif k == "N":
-            self.find(self.page % self.doc.pages + 1)
         elif k == "t":
             self.pager(self.doc.text(self.page))
         elif k == "?":
@@ -785,7 +810,8 @@ class Viewer:
 
     def state(self):
         return (self.page, self.zoom, self.ox, self.oy, self.fit_width, self.dark, self.doc.mtime,
-                self.query, self.mark, self.hints is not None, self.in_contents and self.contents.state())
+                self.query, self.hit, self.mark, self.hints is not None,
+                self.in_contents and self.contents.state())
 
     def handle(self, keys, events=()):
         """Process one batch of input. Returns 'quit', 'draw', 'status', or None."""

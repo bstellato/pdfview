@@ -172,11 +172,12 @@ def test_find_wraps_and_ignores_case(sample):
     assert doc.find("NEEDLE", 5) == 4
     assert doc.find("absent", 1) is None
     assert doc.find("", 1) is None
+    assert doc.find("hay", 4, -1) == 2 and doc.find("hay", 1, -1) == 5      # backward, around the start
 
 
 def test_matches_give_rectangles_on_the_text(sample):
     doc = Document(sample)
-    rects = doc.matches(4, "needle")
+    rects = [r for match in doc.matches(4, "needle") for r in match]
     assert len(rects) == 2                    # "Needle" and "needle"
     for x0, y0, x1, y1 in rects:
         assert 72 < x0 < x1 < 300 and 125 < y0 < y1 < 146      # on the 12 pt line at y 140
@@ -227,7 +228,7 @@ def test_dark_page_recolors_paper_and_ink(sample):
 def test_search_highlight_tints_the_match(sample):
     doc = Document(sample)
     plain, marked = decode(doc.render(4, 2.0, FULL)), decode(doc.render(4, 2.0, FULL, query="needle"))
-    x0, y0, x1, y1 = doc.matches(4, "needle")[0]
+    x0, y0, x1, y1 = doc.matches(4, "needle")[0][0]
     assert marked.getpixel((round(2 * x0) - 2, round(2 * y0) - 3)) == HIGHLIGHT      # the margin around the letters
     assert marked.getpixel((round(2 * x0) - 4, round(2 * y0) - 3)) == (255, 255, 255)
     assert marked.getpixel((20, 20)) == plain.getpixel((20, 20)) == (255, 255, 255)
