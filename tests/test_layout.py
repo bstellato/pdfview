@@ -6,7 +6,7 @@ CELL = (20, 10)            # height, width in pixels
 A4 = (600, 800)            # points; aspect 3:4
 
 
-def lay(cols=120, lines=41, page=A4, **kw):
+def lay(cols=120, lines=42, page=A4, **kw):
     return layout.compute(cols, lines, CELL, page, **kw)
 
 
@@ -18,7 +18,7 @@ def test_fit_page_in_a_wide_pane_is_limited_by_height():
 
 
 def test_fit_page_in_a_tall_pane_is_limited_by_width():
-    v = lay(cols=30, lines=81)
+    v = lay(cols=30, lines=82)
     assert (v.box_cols, v.box_rows) == (30, 20)                   # 300 px wide -> 400 px tall
     assert (v.col0, v.row0) == (1, 31)
 
@@ -99,7 +99,7 @@ def test_cell_to_page_outside_the_box():
 @pytest.mark.parametrize("cols,lines", [(1, 1), (1, 2), (2, 2), (3, 50), (300, 2)])
 def test_tiny_panes_do_not_break(cols, lines):
     v = lay(cols=cols, lines=lines, zoom=3.0, ox=0.4, oy=0.4)
-    assert 1 <= v.box_cols <= max(1, cols) and 1 <= v.box_rows <= max(1, lines - 1)
+    assert 1 <= v.box_cols <= max(1, cols) and 1 <= v.box_rows <= max(1, lines - 2)
     assert v.col0 >= 1 and v.row0 >= 1
     assert all(a <= b for a, b in zip(v.clip(*A4)[:2], v.clip(*A4)[2:], strict=True))
 

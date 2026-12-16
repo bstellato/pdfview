@@ -3,9 +3,9 @@ import re
 import pytest
 
 from pdfview import statusline
-from pdfview.statusline import Status, render, segments
+from pdfview.statusline import CURSOR, Status, message, render, segments
 
-BASE = dict(mode="NORMAL", text="? help", page=3, pages=37, zoom=1.0)
+BASE = dict(mode="NORMAL", text="", section="? help", page=3, pages=37, zoom=1.0)
 
 
 def plain(text):
@@ -22,7 +22,7 @@ def test_full_bar_has_every_part_in_order():
 
 @pytest.mark.parametrize("cols", range(1, 140))
 def test_bar_is_exactly_the_pane_width(cols):
-    for status in (Status(**BASE), Status(**{**BASE, "text": "x" * 300})):
+    for status in (Status(**BASE), Status(**{**BASE, "section": "x" * 300})):
         parts = segments(status, cols)
         assert sum(len(t) for _, t in parts) == cols, (cols, parts)
         assert len(plain(render(status, cols))) == cols
@@ -33,9 +33,24 @@ def test_narrow_pane_keeps_mode_percent_and_page():
     assert bar == " NORMAL " + " " * 4 + " 8%  3:37 "
 
 
-def test_long_message_is_cut_before_the_right_side():
-    bar = "".join(t for _, t in segments(Status(**{**BASE, "text": "m" * 300}), 80))
-    assert bar.endswith(" 8%  3:37 ") and "mmmm" in bar and "fit-page" not in bar
+@pytest.mark.parametrize("cols", range(30, 140))
+def test_a_space_separates_the_section_from_what_follows(cols):
+    for section in ("main", "s" * 300):
+        bar = "".join(t for _, t in segments(Status(**{**BASE, "section": section}), cols))
+        assert re.match(r" NORMAL  (main|s+\u2026) ", bar), bar
+
+
+def test_messages_leave_the_bar_alone():
+    quiet, busy = Status(**BASE), Status(**{**BASE, "text": "no more jumps"})
+    assert render(quiet, 80) == render(busy, 80)
+    assert message(quiet, 80) == "\x1b[m" + " " * 80
+    assert message(busy, 80) == "\x1b[m" + "no more jumps".ljust(80)
+    assert plain(message(Status(**{**BASE, "text": "m" * 300}), 20)) == "m" * 19 + "\u2026"
+
+
+def test_a_long_input_shows_its_end():
+    typed = Status(**{**BASE, "text": "/" + "a" * 50 + "xyz" + CURSOR})
+    assert plain(message(typed, 10)) == "aaaaaaxyz" + CURSOR
 
 
 def test_view_part_shows_fit_zoom_and_dark():
@@ -59,25 +74,24 @@ def test_light_pane_uses_the_paper_palette():
 
 def test_url_in_the_message_becomes_a_hyperlink():
     url = "https://example.org/x"
-    out = render(Status(**{**BASE, "text": f"copied {url}", "url": url}), 120)
+    out = message(Status(**{**BASE, "text": f"copied {url}", "url": url}), 120)
     assert f"\x1b]8;;{url}\x1b\\\x1b[4m{url}\x1b[24m\x1b]8;;\x1b\\" in out
     assert plain(out).count(url) == 1 and len(plain(out)) == 120
 
 
 def test_long_url_is_shortened_in_the_middle_and_links_to_the_whole_url():
     url = "https://example.org/" + "x" * 200 + "/end.html"
-    out = render(Status(**{**BASE, "text": f"copied {url}", "url": url}), 80)
+    out = message(Status(**{**BASE, "text": f"copied {url}", "url": url}), 80)
     assert f"\x1b]8;;{url}\x1b\\" in out and len(plain(out)) == 80
     label = re.search(r"\x1b\[4m(.*?)\x1b\[24m", out).group(1)
-    assert label.startswith("https://example.org/") and label.endswith("\u2026xxx/end.html") and len(label) < 60
+    assert label.startswith("https://example.org/") and label.endswith("\u2026xxx/end.html") and len(label) == 73
 
 
 @pytest.mark.parametrize("cols", range(1, 140))
-def test_bar_with_a_long_url_is_exactly_the_pane_width(cols):
+def test_message_with_a_long_url_is_exactly_the_pane_width(cols):
     url = "https://example.org/" + "x" * 90
     status = Status(**{**BASE, "text": f"copied {url}", "url": url})
-    assert sum(len(t) for _, t in segments(status, cols)) == cols
-    out = render(status, cols)
+    out = message(status, cols)
     assert len(plain(out)) == cols
     assert "\x1b]8;;" not in out or f"\x1b]8;;{url}\x1b\\" in out     # a link, when shown, is the whole URL
 

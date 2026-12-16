@@ -14,7 +14,7 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
   you see rough pages, which sharpen when you stop.
 - **Links.** Click to follow one, Cmd-click to open a web link in the browser, or label
   them all with `f` and type. `Ctrl-o` goes back.
-- **Table of contents** with folding and a filter. The bottom line names the section you
+- **Table of contents** with folding and a filter. The bar names the section you
   are reading.
 - **Search** with highlighted matches; `n` and `N` step through them.
 - **Dark pages** in the colors of your terminal.
@@ -23,7 +23,8 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
   with a double-click from the PDF to the source line.
   [Setup for vimtex and other editors](#latex-forward-and-backward-search).
 - Zoom, fit to width, and the page's text in `less` to select and copy.
-- Vim-like keys and a bottom line like Neovim's lualine.
+- Vim-like keys, a bar like Neovim's lualine, and a row for messages below it, so the two line up
+  side by side.
 
 ## Compatibility
 
@@ -84,15 +85,15 @@ A click on a link inside the document jumps to its target. A web link opens in
 your browser with Cmd-click, right on the page (Ctrl-click in some terminals):
 the cells under the image carry it as a terminal hyperlink (OSC 8). That works
 also when the viewer runs on another machine. A plain click copies the link to
-the clipboard (OSC 52) and shows it on the bottom line.
+the clipboard (OSC 52) and shows it on the last line.
 
 The table of contents takes the place of the page. `j`/`k`, `g`/`G`, PgUp/PgDn, and
 the wheel move; `h`/`l` fold and unfold; `/` filters by words in the title. Enter or
 a click jumps to the section, `q` closes. It opens on the section you are in, which
-the bottom line names while you read. A long outline starts folded except around
+the bar names while you read. A long outline starts folded except around
 that section.
 
-The bottom line uses Herdr's graphite or paper colors, whichever fits the pane's background.
+The bar uses Herdr's graphite or paper colors, whichever fits the pane's background.
 
 ## LaTeX: forward and backward search
 
@@ -157,7 +158,7 @@ Compile with `-synctex=1`, for example `latexmk -pdf -synctex=1 main.tex`.
 ### When it does not work
 
 Messages about forward search appear in Neovim, or on stderr. Those about backward search
-appear on pdfview's bottom line.
+appear on pdfview's last line.
 
 | You see | What to do |
 |---|---|
@@ -165,7 +166,7 @@ appear on pdfview's bottom line.
 | `main.pdf is not open in pdfview` | Open it in a pane, from the folder where vimtex writes it. |
 | `main.tex:12 is not in the PDF` | The line makes no text, for example in the preamble. |
 | `... does not exist: compile again` | The paper was moved after it was compiled. |
-| The bottom line shows `main.tex:12`, but the editor stays | No Neovim has the paper open, or vimtex is loaded lazily. |
+| The last line shows `main.tex:12`, but the editor stays | No Neovim has the paper open, or vimtex is loaded lazily. |
 
 Two limits come from SyncTeX. On `pdflscape` pages, forward search shows the page without a
 highlight and backward search finds nothing. For a source line on which TeX ended a page,
@@ -208,7 +209,7 @@ newest dependencies.
 
 The code is split so that most of it is tested without a terminal: `layout.py`
 (geometry), `term.py` (escape sequences and input parsing), `statusline.py`
-(the bottom line), `document.py` (PDFium), `synctex.py` (source lines), `remote.py` (messages
+(the bar and the messages), `document.py` (PDFium), `synctex.py` (source lines), `remote.py` (messages
 from editors), and `viewer.py` (state and keys, with
 output and pane size passed in). `tests/test_keys.py` drives the viewer as a
 state machine. `tests/test_viewer.py` runs the real program in a pty and reads
