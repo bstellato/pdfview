@@ -202,9 +202,11 @@ Issue #21: forward and backward search with Neovim and vimtex.
     page ended there. The highlight starts from the best match and grows over the lines that touch it.
   - Left: about 2% of the source lines in that paper end a page, and for those the best
     match is the footer.
-- [ ] **Backward search.** A double-click on the text opens its source line, through
-  `:VimtexInverseSearch` (it finds the right Neovim). Herdr reports clicks in pixels
-  (mode 1016, checked 2026-12-16), so the click can be exact instead of one cell.
+- [x] **Backward search.** A double-click beside links opens its source line, through
+  `:VimtexInverseSearch` (it finds the right Neovim) or `PDFVIEW_EDITOR`. Under 0.2 s.
+  - A cell is almost two lines of text high with the whole page in a 40-row pane, so clicks
+    are read in pixels (mode 1016) where the terminal says that it can. Herdr does.
+  - Herdr's `hc` has no way to focus another pane (0.1.23), so the user switches panes.
 
 ## Later, not planned yet
 

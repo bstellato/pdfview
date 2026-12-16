@@ -11,6 +11,7 @@ a graphics capability query. The bottom line follows the nvim lualine theme
   w                    fit width / page   0             reset zoom
   h j k l / arrows     pan (j/k turn the page at the edge); the wheel scrolls
   click                follow a link      f             label the links, type a label
+  double-click         open the LaTeX source of this spot in the editor (SyncTeX)
   Cmd-click            open a web link (Ctrl-click in some terminals)
   c                    table of contents (also :toc): j/k move, h/l fold, / filter,
                        Enter or a click jumps, q closes
@@ -29,6 +30,7 @@ bottom line, where the terminal can open it.
 Environment:
   PDFVIEW_QUALITY      image pixels per display pixel (default 1, or 2 on a low-density display)
   PDFVIEW_AHEAD=0      do not send pages ahead of time
+  PDFVIEW_EDITOR=cmd   what a double-click runs, with %l for the line and %f for the file
   PDFVIEW_TRACE=file   log time and bytes of every image sent
 """
 import contextlib
@@ -43,7 +45,7 @@ import time
 import tty
 from dataclasses import dataclass
 
-from . import layout, remote, statusline, term, toc
+from . import layout, remote, statusline, synctex, term, toc
 from .document import hint_labels
 
 MAX_PNG = 2_500_000   # Herdr drops images somewhere between 3 and 8 MB
@@ -52,6 +54,7 @@ ZOOM_STEP = 1.25
 CACHE_SIZE = 40
 HELD_BYTES = MAX_PNG  # images kept in the terminal, together: Herdr lost earlier ones after a large one
 HELD_SECONDS = 120    # do not count on older ones: the app may have reconnected, and they are not sent again
+DOUBLE_SECONDS = 0.4  # two clicks closer together than this are a double-click
 FLIP_SECONDS = 0.3    # turns closer together than this are flipping, not reading
 DRAFT = 0.5           # quality of a page drawn while flipping, relative to the normal one
 AHEAD = 10            # pages sent ahead in the direction of reading; beyond the next one, rough ones
@@ -123,6 +126,8 @@ class Viewer:
         self.zoom, self.fit_width = 1.0, False
         self.ox = self.oy = 0.0          # pan, in fractions of the zoomed page
         self.cell = (20, 10)             # cell height, width in pixels, until the terminal answers
+        self.pixels = False              # the mouse reports pixels, not cells
+        self.clicked = None              # (time, x, y) of a click that hit nothing: half a double-click
         self.bg, self.fg = GRAPHITE
         self.dark = False                # recolor the page (toggle with `d`)
         self.count, self.msg, self.url, self.query = "", "", "", ""
@@ -550,15 +555,32 @@ class Viewer:
             self.msg = f"copied {link.uri}"
             self.write(term.clipboard(link.uri))
 
-    def click(self, col, row):
-        if not self.lay:
+    def click(self, mouse):
+        """A click follows a link; a double-click beside links opens the source."""
+        before, self.clicked = self.clicked, None
+        at = self.lay and self.lay.to_page(mouse.x, mouse.y, *self.doc.size(self.page))
+        if not at:
             return
-        size = self.doc.size(self.page)
-        at = self.lay.cell_to_page(col, row, *size)
-        if at:
-            link = self.doc.link_at(self.page, *at, slack=self.slack(self.lay))
-            if link:
-                self.follow(link)
+        link = self.doc.link_at(self.page, *at, slack=self.slack(self.lay))
+        if link:
+            self.follow(link)
+        elif before and self.clock() - before[0] < DOUBLE_SECONDS and max(abs(mouse.x - before[1]),
+                                                                          abs(mouse.y - before[2])) <= 1:
+            self.open_source(*at)
+        else:
+            self.clicked = self.clock(), mouse.x, mouse.y
+
+    def open_source(self, x, y):
+        """Open the line of LaTeX that made this spot in the editor (SyncTeX backward search)."""
+        at = self.doc.view_to_typeset(self.page, x, y)
+        try:
+            if not at:
+                raise ValueError("SyncTeX cannot find the source on a rotated page")
+            file, line = synctex.backward(self.doc.path, self.page, *at)
+            synctex.open_editor(file, line)
+            self.msg = f"{os.path.basename(file)}:{line}"
+        except ValueError as e:
+            self.msg = str(e)
 
     def hint_key(self, k):
         links = self.doc.links(self.page)
@@ -685,7 +707,7 @@ class Viewer:
         if self.input:
             return self.typing(k)
         self.msg, self.url = "", ""
-        mouse = term.parse_mouse(k)
+        mouse = term.parse_mouse(k, self.cell if self.pixels else None)
         if self.in_contents:
             return self.contents_key(k, mouse)
         if mouse:
@@ -693,7 +715,7 @@ class Viewer:
                 k = "k" if mouse.button == 64 else "j"     # wheel
             else:
                 if mouse.button == 0 and not mouse.press and self.hints is None:
-                    self.click(mouse.col, mouse.row)       # act on release of the left button
+                    self.click(mouse)                      # act on release of the left button
                 return True
         if self.hints is not None:
             return self.hint_key(k)
@@ -770,7 +792,7 @@ class Viewer:
         self.settle()
         self.write(term.MOUSE_OFF + term.DELETE_IMAGES + term.CLEAR + term.move(1, 1) + term.SHOW_CURSOR)
         self.show_text(text)
-        self.write(term.HIDE_CURSOR + term.MOUSE_ON)
+        self.write(term.HIDE_CURSOR + term.MOUSE_ON + (term.PIXELS_ON if self.pixels else b""))
         self.screen, self.force_draw = None, True
 
     def show_text(self, text):
@@ -797,6 +819,9 @@ class Viewer:
                 if value:
                     self.active_at = self.clock()
                     self.forget_hidden()
+            elif kind == "pixels":
+                self.pixels = value
+                self.write(term.PIXELS_ON if value else b"")
             elif kind == "receipt":
                 self.receipt(value)
             elif kind == "lost":
@@ -876,7 +901,8 @@ class Viewer:
         self.write(term.TITLE_PUSH + term.ENTER + term.MOUSE_ON + (term.FOCUS_ON if self.ahead else b""))
         keys_mode()
         try:
-            self.write(term.QUERY_CELL + term.QUERY_COLORS + (self.ask_receipt(0) if self.ahead else b""))
+            self.write(term.QUERY_CELL + term.QUERY_COLORS + term.QUERY_PIXELS
+                       + (self.ask_receipt(0) if self.ahead else b""))
             keys = []
             for _ in range(3):                         # collect the replies before the first draw
                 got = self.read(0.15)

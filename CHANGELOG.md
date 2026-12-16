@@ -5,6 +5,8 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 
 ## Unreleased
 
+- LaTeX backward search: a double-click opens the source line in the Neovim that has the project open with vimtex, or in the editor that `PDFVIEW_EDITOR` names.
+- Clicks are exact to the pixel in terminals that report it (Herdr does), instead of to the cell.
 - After a search, `n` goes to the next match and `N` to the one before, also within a page; the current match is darker. `:noh` ends the search, and `n` turns pages again. Until now `N` went to the next page with a match.
 - Search matches are highlighted in light blue instead of yellow, and the text under them keeps its contrast.
 - LaTeX forward search: `pdfview --synctex-forward LINE:COLUMN:FILE.tex FILE.pdf` shows a source line in the viewer that has the PDF open, and highlights it. The README has the setup for Neovim with vimtex.

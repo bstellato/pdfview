@@ -184,6 +184,16 @@ class Document:
         x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(w, x1), min(h, y1)
         return (x0, y0, x1, y1) if x0 < x1 and y0 < y1 else None
 
+    def view_to_typeset(self, n, x, y):
+        """The other way, for a point. None on a rotated page."""
+        if self.page(n).get_rotation():
+            return None
+        w, h = self.size(n)
+        k, px, py = 1000, ctypes.c_double(), ctypes.c_double()
+        raw.FPDF_DeviceToPage(self.page(n), 0, 0, round(w * k), round(h * k), 0, round(x * k), round(y * k), px, py)
+        left, _, _, top = self.page(n).get_mediabox()
+        return px.value - left, top - py.value
+
     # --- links ----------------------------------------------------------------
     def links(self, n):
         if n not in self._links:

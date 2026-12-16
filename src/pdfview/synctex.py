@@ -1,12 +1,14 @@
-"""SyncTeX: where a line of LaTeX source is in the PDF.
+"""SyncTeX: where a line of LaTeX source is in the PDF, and which line made a spot on a page.
 
 TeX's own `synctex` command does the lookup. It knows the file format, and whoever
 has a .synctex.gz file has the command too."""
 import os
+import shlex
 import subprocess
 from dataclasses import dataclass
 
 GAP = 12.0                 # points between boxes that still belong together: about a line
+EDITOR = 'nvim --headless -c "VimtexInverseSearch %l \'%f\'"'
 
 
 @dataclass(frozen=True)
@@ -61,21 +63,49 @@ def _text_box(boxes):
     return x0, y0, x1, y1
 
 
-def forward(pdf, line, column, tex):
-    """The Place of a source line in the PDF. ValueError, with a message for people, when there is none."""
+def _ask(pdf, *args):
+    """What the synctex command prints about a PDF. ValueError, with a message for people, when it cannot say."""
     base = os.path.splitext(pdf)[0]
     if not any(os.path.exists(base + end) for end in (".synctex.gz", ".synctex")):
         raise ValueError(f"no {os.path.basename(base)}.synctex.gz yet: compile again (with -synctex=1)")
     try:
-        run = subprocess.run(["synctex", "view", "-i", f"{line}:{column}:{tex}", "-o", pdf],
-                             capture_output=True, text=True, errors="replace", timeout=20, check=False)
+        return subprocess.run(["synctex", *args], capture_output=True, text=True, errors="replace",
+                              timeout=20, check=False).stdout
     except FileNotFoundError as e:
         raise ValueError("the synctex command is missing (TeX Live has it)") from e
     except subprocess.TimeoutExpired as e:
         raise ValueError("the synctex command does not answer") from e
+
+
+def forward(pdf, line, column, tex):
+    """The Place of a source line in the PDF. ValueError, with a message for people, when there is none."""
+    output = _ask(pdf, "view", "-i", f"{line}:{column}:{tex}", "-o", pdf)
     source = f"{os.path.basename(tex)}:{line}"
-    found = [(page, b) for page, b in _records(run.stdout) if b[2] > b[0] and b[3] > b[1]]
+    found = [(page, b) for page, b in _records(output) if b[2] > b[0] and b[3] > b[1]]
     if not found:
         raise ValueError(f"{source} is not in the PDF")
     page = found[0][0]
     return Place(page, _text_box(list(dict.fromkeys(b for p, b in found if p == page))), source)
+
+
+def backward(pdf, page, x, y):
+    """The (file, line) that made a spot on a page, in points from its top left. ValueError when there is none."""
+    output = _ask(pdf, "edit", "-o", f"{page}:{x:.2f}:{y:.2f}:{pdf}")
+    fields = dict(reversed([row.partition(":")[::2] for row in output.splitlines()]))      # the first answer counts
+    if not fields.get("Input") or not fields.get("Line", "").isdigit():
+        raise ValueError("no source line for this spot")
+    file = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(pdf)), fields["Input"]))
+    if not os.path.exists(file):
+        raise ValueError(f"{file} does not exist: compile again")
+    return file, int(fields["Line"])
+
+
+def open_editor(file, line):
+    """Show a source line in the editor: PDFVIEW_EDITOR, or the Neovim where vimtex has the project open."""
+    command = os.environ.get("PDFVIEW_EDITOR") or EDITOR
+    try:
+        args = [arg.replace("%l", str(line)).replace("%f", file) for arg in shlex.split(command)]
+        subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except (OSError, ValueError, IndexError) as e:
+        raise ValueError(f"cannot run the editor: {command}") from e

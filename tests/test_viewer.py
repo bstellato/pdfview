@@ -4,6 +4,7 @@ import os
 import pty
 import re
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -360,4 +361,22 @@ def test_works_without_a_mailbox(sample, tmp_path):
     (tmp_path / "file").touch()
     s = Session(sample, env={"XDG_STATE_HOME": str(tmp_path / "file")})      # no folder can be made there
     s.expect(" 1:5 ").send("n").expect(" 2:5 ")
+    s.close()
+
+
+def test_double_click_runs_the_editor(tmp_path, sample, synctex_command):
+    pdf, tex, out = tmp_path / "main.pdf", tmp_path / "main.tex", tmp_path / "out"
+    shutil.copy(sample, pdf)
+    tex.touch()
+    (tmp_path / "main.synctex.gz").touch()
+    args = synctex_command(f"Input:{tmp_path}/./main.tex\nLine:12\n")
+    s = Session(str(pdf), env={"PDFVIEW_EDITOR": f"sh -c 'echo \"$0\" > {out}' %f:%l"})
+    s.expect(" 1:5 ").expect_output(b"\x1b[?1016$p")
+    s.send(b"\x1b[6;40;20t\x1b[?1016;2$y").expect_output(b"\x1b[?1016h")       # a terminal that can do pixels
+    s.send(click(1400, 800) * 2).expect("main.tex:12")
+    end = time.time() + TIMEOUT
+    while not (out.exists() and out.read_text()):
+        assert time.time() < end, "the editor did not run"
+        time.sleep(0.02)
+    assert out.read_text() == f"{tex}:12\n" and args.read_text().splitlines()[2] == f"1:400.00:400.00:{pdf}"
     s.close()

@@ -19,7 +19,8 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
 - **Search** with highlighted matches; `n` and `N` step through them.
 - **Dark pages** in the colors of your terminal.
 - **Live reload** when the file changes, for example after a LaTeX build.
-- **LaTeX forward search.** From a line in your editor to its place in the PDF, highlighted.
+- **LaTeX, both ways.** From a line in your editor to its place in the PDF, highlighted, and
+  with a double-click from the PDF to the source line.
 - Zoom, fit to width, and the page's text in `less` to select and copy.
 - Vim-like keys and a bottom line like Neovim's lualine.
 
@@ -66,6 +67,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `h` `j` `k` `l`, mouse wheel | pan; `j`/`k` turn the page at the edge |
 | click | follow a link |
 | Cmd-click | open a web link in the browser |
+| double-click | open the LaTeX source of this spot in the editor |
 | `f` | label the links on the page, then type a label |
 | `c` | table of contents (also `:toc`) |
 | `Ctrl-o`, `Tab` | back, forward after a jump |
@@ -91,7 +93,7 @@ that section.
 
 The bottom line uses Herdr's graphite or paper colors, whichever fits the pane's background.
 
-## LaTeX: from the source to the page
+## LaTeX: between the source and the page
 
 With [vimtex](https://github.com/lervag/vimtex), `:VimtexView` (`\lv`) shows the line under
 the cursor in the pdfview that has the PDF open. In Neovim's `init.lua`:
@@ -106,16 +108,22 @@ Open the PDF in a pane next to the editor first: pdfview cannot open one by itse
 goes back to where you were, `:noh` removes the highlight. When something is missing, Neovim
 shows why.
 
+Double-click in the PDF to go the other way: the Neovim that has the project open jumps to
+the source line. This needs no setup with vimtex. You switch to the editor's pane yourself.
+
 Any other editor can run the same command:
 
 ```sh
 pdfview --synctex-forward LINE:COLUMN:FILE.tex FILE.pdf
 ```
 
+and `PDFVIEW_EDITOR` sets what a double-click runs, with `%l` for the line and `%f` for the
+file, for example `PDFVIEW_EDITOR='code --goto %f:%l'`.
+
 It needs the `synctex` command, which TeX Live has, and a PDF compiled with `-synctex=1`,
 which vimtex does by default. The editor and pdfview must run on the same machine. On
-`pdflscape` pages you get the page without a highlight, because SyncTeX does not know
-that the text is turned. A source line on which TeX ended a page may show that page's footer.
+`pdflscape` pages you get the page without a highlight, and a double-click finds nothing,
+because SyncTeX does not know that the text is turned. A source line on which TeX ended a page may show that page's footer.
 
 ## Known limits
 

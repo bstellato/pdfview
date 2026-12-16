@@ -1,6 +1,7 @@
 """Forward search: from the output of TeX's synctex command to a place, and the mailbox of a running viewer."""
 import os
 import socket
+import time
 
 import pytest
 
@@ -184,3 +185,66 @@ def test_neovim_is_gone(monkeypatch, tmp_path):
     monkeypatch.setenv("NVIM", "/tmp/nvim.sock")
     monkeypatch.setenv("PATH", str(tmp_path))
     cli.tell_editor("hello")                          # no error
+
+
+# --- backward: from a spot to its source line --------------------------------------------
+def source(*answers):
+    """What `synctex edit` prints for (file, line) answers."""
+    return HEAD + "".join(f"SyncTeX result begin\nOutput:main.pdf\nInput:{file}\nLine:{line}\nColumn:-1\nOffset:0\n"
+                          "Context:\nSyncTeX result end\n" for file, line in answers)
+
+
+def test_backward(pdf, synctex_command, tmp_path):
+    (tmp_path / "main.tex").touch()
+    args = synctex_command(source((f"{tmp_path}/./main.tex", 12), ("other.tex", 99)))
+    assert synctex.backward(pdf, 3, 100, 200.126) == (str(tmp_path / "main.tex"), 12)
+    assert args.read_text().splitlines() == ["edit", "-o", f"3:100.00:200.13:{pdf}"]
+
+
+def test_backward_from_a_relative_name(pdf, synctex_command, tmp_path):
+    (tmp_path / "parts").mkdir()
+    (tmp_path / "parts" / "a b.tex").touch()
+    synctex_command(source(("./parts/a b.tex", 3)))
+    assert synctex.backward(pdf, 1, 1, 1) == (str(tmp_path / "parts" / "a b.tex"), 3)
+
+
+def test_backward_without_an_answer(pdf, synctex_command):
+    synctex_command(HEAD)
+    with pytest.raises(ValueError, match="no source line"):
+        synctex.backward(pdf, 1, 1, 1)
+    synctex_command(source(("/gone/main.tex", 3)))
+    with pytest.raises(ValueError, match="/gone/main.tex does not exist"):
+        synctex.backward(pdf, 1, 1, 1)
+
+
+def wait_for(path):
+    end = time.time() + 10
+    while not (path.exists() and path.read_text().endswith("end\n")):
+        assert time.time() < end, f"{path} was not written"
+        time.sleep(0.02)
+    return path.read_text().splitlines()[:-1]
+
+
+def recorder(folder, name):
+    """A program that writes its arguments to a file."""
+    script = folder / name
+    script.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" end > "{folder}/{name}.args"\n')
+    script.chmod(0o755)
+    return folder / f"{name}.args"
+
+
+def test_open_editor(tmp_path, monkeypatch):
+    nvim, other = recorder(tmp_path, "nvim"), recorder(tmp_path, "other")
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    synctex.open_editor("/src/a b.tex", 12)
+    assert wait_for(nvim) == ["--headless", "-c", "VimtexInverseSearch 12 '/src/a b.tex'"]
+    monkeypatch.setenv("PDFVIEW_EDITOR", "other --goto '%f:%l'")
+    synctex.open_editor("/src/a b.tex", 12)
+    assert wait_for(other) == ["--goto", "/src/a b.tex:12"]
+
+
+@pytest.mark.parametrize("command", ["no-such-editor %f", "'unbalanced", " "])
+def test_editor_that_cannot_run(monkeypatch, command):
+    monkeypatch.setenv("PDFVIEW_EDITOR", command)
+    with pytest.raises(ValueError, match="cannot run the editor"):
+        synctex.open_editor("/src/main.tex", 12)
