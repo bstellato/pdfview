@@ -298,9 +298,7 @@ def test_help_and_text_open_the_pager(f):
 def test_search(f):
     assert f.keys("/") == "status" and f.v.status().mode == "SEARCH"
     assert f.keys(*"needle", "\r") == "draw"
-    assert f.v.page == 4 and f.v.query == "needle" and "page 4" in f.v.msg
-    f.keys("N")
-    assert f.v.page == 4                              # the only page with a match: wraps to itself
+    assert f.v.page == 4 and f.v.query == "needle" and "1 of 2 on page 4" in f.v.msg
     f.keys("g", "/", "\r")
     assert f.v.page == 4                              # empty search repeats the last one
     f.keys(":", *"noh", "\r")
@@ -309,6 +307,68 @@ def test_search(f):
     assert "not found" in f.v.msg and f.v.query == ""
     f.keys("N")
     assert f.v.page == 4                              # nothing to search for
+
+
+def at(f):
+    return f.v.hit
+
+
+def test_n_and_N_step_through_the_matches(f):
+    f.keys("/", *"e", "\r")                           # "Page 1 heading", "see page four", "example.org"
+    count = {n: len(f.v.doc.matches(n, "e")) for n in range(1, 6)}
+    every = [(n, i) for n in count for i in range(count[n])]
+    assert at(f) == every[0]
+    for expected in [*every[1:], every[0]]:           # through every page, then around the end
+        assert f.keys("n") == "draw" and at(f) == expected and f.v.page == expected[0]
+    for expected in [*reversed(every[1:]), every[0]]:
+        assert f.keys("N") == "draw" and at(f) == expected
+    assert f"1 of {count[1]} on page 1" in f.v.msg
+
+
+def test_search_goes_on_from_the_page_on_screen(f):
+    f.keys("/", *"hay", "\r")
+    assert at(f) == (2, 0)
+    f.keys("3", "g", "n")
+    assert at(f) == (5, 0)
+    f.keys("4", "g", "N")
+    assert at(f) == (2, 0)
+    f.keys("/", "\r")                                 # empty: the next one
+    assert at(f) == (5, 0)
+
+
+def test_search_starts_below_what_is_scrolled_away(f):
+    f.keys("+", "+", "+", "+", "4", "g")
+    f.v.oy = 0.3                                      # both matches of page 4 are above
+    f.keys("/", *"needle", "\r")
+    assert at(f) == (4, 0) and f.v.oy < 0.2           # around the end, back to this page
+    f.v.oy, f.v.hit = 0.3, None
+    f.keys("N")
+    assert at(f) == (4, 1)
+
+
+def test_n_turns_pages_without_a_search(f):
+    f.keys("/", *"needle", "\r", "g", ":", *"noh", "\r")
+    assert at(f) is None
+    f.keys("n", "n")
+    assert f.v.page == 3
+    f.keys("/", *"needle", "\r", "g", " ", "p", "\x1b[C")
+    assert f.v.page == 2                              # the other page keys still turn pages
+
+
+def test_the_current_match_looks_different(f):
+    f.keys("/", *"needle", "\r")
+    first = f.v.render(f.v.layout())
+    f.keys("n")
+    assert f.v.render(f.v.layout()) != first
+    f.keys("N")
+    assert f.v.render(f.v.layout()) == first
+
+
+def test_reload_during_a_search(f):
+    f.keys("/", *"needle", "\r", "n", "r")
+    assert at(f) is None and f.v.query == "needle"    # the file may have fewer matches now
+    f.keys("n")
+    assert at(f) == (4, 0)
 
 
 def test_search_highlight_is_part_of_the_drawn_image(f):

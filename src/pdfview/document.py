@@ -266,36 +266,36 @@ class Document:
         return readable(self.textpage(n).get_text_bounded())
 
     def matches(self, n, query):
-        """Rectangles (view space) of every match of query on a page, case ignored."""
+        """Every match of query on a page, case ignored: a list of rectangles (view space) each, one per line."""
         if not query:
             return []
         textpage, out = self.textpage(n), []
         searcher = textpage.search(query, match_case=False)
         try:
             while (hit := searcher.get_next()) is not None:
-                index, count = hit
-                for k in range(textpage.count_rects(index, count)):
-                    out.append(self._rect_to_view(n, *textpage.get_rect(k)))
+                rects = [self._rect_to_view(n, *textpage.get_rect(k)) for k in range(textpage.count_rects(*hit))]
+                if rects:
+                    out.append(rects)
         finally:
             searcher.close()
         return out
 
-    def find(self, query, start):
-        """First page at or after start (wrapping) that contains query, or None."""
+    def find(self, query, start, step=1):
+        """First page with query from start on, forward (step 1) or backward (-1), around the end; or None."""
         for k in range(self.pages):
-            n = (start - 1 + k) % self.pages + 1
+            n = (start - 1 + k * step) % self.pages + 1
             if self.matches(n, query):
                 return n
             self.close_idle_pages()
         return None
 
     # --- rendering ------------------------------------------------------------
-    def render(self, n, scale, clip, colors=None, query="", hints=False, mark=None, rough=False):
+    def render(self, n, scale, clip, colors=None, query="", hit=None, hints=False, mark=None, rough=False):
         """PNG bytes of a page region.
 
         scale: pixels per point, one number or (across, down). clip: x0, y0, x1, y1 in view space.
         colors: (paper, ink) RGB tuples to recolor white and black, or None.
-        query: text whose matches are highlighted. hints: draw link labels.
+        query: text whose matches are highlighted. hit: index of the match to show darker. hints: draw link labels.
         mark: one more rectangle (view space) to highlight, or None. rough: few colors, few bytes.
         """
         self.close_idle_pages()
@@ -320,8 +320,10 @@ class Document:
             paper, ink = colors
             image = image.point([round(ink[c] + (paper[c] - ink[c]) * v / 255) for c in range(3) for v in range(256)])
         # PDFium's box hugs the letters of a match, so little color would show without a margin.
-        found = [(x0 - 1, y0 - 1.5, x1 + 1, y1 + 1.5) for x0, y0, x1, y1 in self.matches(n, query)]
-        for rects in (found, [mark] if mark else []):      # in turn: a match in the marked line stays visible
+        found = [[(x0 - 1, y0 - 1.5, x1 + 1, y1 + 1.5) for x0, y0, x1, y1 in rects] for rects in self.matches(n, query)]
+        current = found[hit] if hit is not None else []
+        # In turn, because color on color is darker: the current match, and a match in the marked line.
+        for rects in (sum(found, []), current, [mark] if mark else []):
             self._highlight([to_px(r) for r in rects], image, dark=bool(colors))
         if rough:
             return png_rough(image)

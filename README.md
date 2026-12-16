@@ -16,7 +16,7 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
   them all with `f` and type. `Ctrl-o` goes back.
 - **Table of contents** with folding and a filter. The bottom line names the section you
   are reading.
-- **Search** with highlighted matches.
+- **Search** with highlighted matches; `n` and `N` step through them.
 - **Dark pages** in the colors of your terminal.
 - **Live reload** when the file changes, for example after a LaTeX build.
 - **LaTeX forward search.** From a line in your editor to its place in the PDF, highlighted.
@@ -69,7 +69,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `f` | label the links on the page, then type a label |
 | `c` | table of contents (also `:toc`) |
 | `Ctrl-o`, `Tab` | back, forward after a jump |
-| `/`, `N` | search (matches are highlighted), next match |
+| `/`, then `n` `N` | search, next / previous match; `:noh` ends it, and `n` turns pages again |
 | `d` | dark page: recolor paper and ink to the pane's colors |
 | `t` | page text in `less`, to select and copy |
 | `r` | reload; also automatic when the file changes |

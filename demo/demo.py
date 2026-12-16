@@ -62,7 +62,7 @@ def storyboard(paper):
         say("scroll, also with the mouse wheel", "j", "k"), press("jj", 0.5, 0.45),
         say("dark page", "d"), press("d", 1.2), press("kk", 1.0, 0.4), press("d", 0.4),
         say("search", "/"), press("/", 0), press("Slater", 0.3, 0.09), press("\r", 1.4),
-        say("next match", "N"), press("N", 1.2),
+        say("next match", "n"), press("n", 1.2),
         say("fit the page", "w"), press("w", 0.5),
         say("zoom in, out", "+", "-"), press("+++", 0.7, 0.35), press("---", 0.4, 0.2),
         say("quit", "q"), press("q", 0.5),
