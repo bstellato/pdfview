@@ -121,6 +121,8 @@ so every link, rotation, and outline entry is known. CI fails under 90% coverage
 `bench/bench.py` measures render time and image size. `PDFVIEW_TRACE=file` logs
 every image a session sends.
 
+[demo/](demo/README.md) has the script that makes the GIF at the top, and how to publish a new one.
+
 To release: set the version with `uv version X.Y.Z`, add its section to
 [CHANGELOG.md](CHANGELOG.md), and merge that. Then tag the commit on `main`
 (`git tag vX.Y.Z && git push origin vX.Y.Z`). A workflow tests the tag, builds it, and

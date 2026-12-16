@@ -6,3 +6,4 @@ dist/
 .coverage
 .coverage.*
 coverage.md
+demo/out/
