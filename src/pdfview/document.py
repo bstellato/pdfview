@@ -27,6 +27,11 @@ class Link:
     top: float | None      # target height on that page, as a fraction from the top
     uri: str | None        # target for links that leave the document
 
+    def distance(self, x, y):
+        """How far a point is from the link: 0 inside it."""
+        x0, y0, x1, y1 = self.rect
+        return max(x0 - x, 0, x - x1) + max(y0 - y, 0, y - y1)
+
 
 @dataclass(frozen=True)
 class Heading:
@@ -197,8 +202,7 @@ class Document:
         """The link under a point (view space), or the nearest one within slack."""
         best, best_d = None, None
         for link in self.links(n):
-            x0, y0, x1, y1 = link.rect
-            d = max(x0 - x, 0, x - x1) + max(y0 - y, 0, y - y1)
+            d = link.distance(x, y)
             if d <= slack and (best_d is None or d < best_d):
                 best, best_d = link, d
         return best

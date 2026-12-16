@@ -11,6 +11,7 @@ a graphics capability query. The bottom line follows the nvim lualine theme
   w                    fit width / page   0             reset zoom
   h j k l / arrows     pan (j/k turn the page at the edge); the wheel scrolls
   click                follow a link      f             label the links, type a label
+  Cmd-click            open a web link (Ctrl-click in some terminals)
   Ctrl-o / Tab         back / forward after a jump
   Ctrl-g               show the file's path and page count (also :f)
   /                    search text        N             next match
@@ -136,6 +137,7 @@ class Viewer:
         self.next_id = 1
         self.screen = None               # pane and cell size of the last draw; None: redraw from scratch
         self.drafted = False             # the page on screen is a rough version
+        self.linked = []                 # cells that carry a web link: (row, col, length, uri)
         self.late = False                # the page on screen is an earlier one: the link is busy
         self.heading = 1                 # direction of reading: 1 or -1
         self.quick = False               # the last two turns came close together
@@ -382,21 +384,56 @@ class Viewer:
             self.draw_status()
             return
         self.lay = lay
+        self.drafted = draft and bool(png) and png != self.cache.get(self.view(lay, quality(self.cell)))
         out = [term.SYNC_BEGIN]
         if not self.ahead or not png or screen != self.screen:
             out += [term.DELETE_IMAGES, term.CLEAR]   # this drops the held images too
             self.held.clear()
             self.screen, self.shown, known = screen, None, None
+            self.linked = []
+        out.append(self.link_cells(self.web_links(lay) if png and not self.drafted else []))
         if png:
             out += [term.move(lay.row0, lay.col0), self.show(png, lay)]
         else:
             self.msg = "could not render this page"
-        self.drafted = draft and bool(png) and png != self.cache.get(self.view(lay, quality(self.cell)))
         out += [term.move(lay.rows + 1, 1), statusline.render(self.status(), lay.cols).encode(), term.SYNC_END]
         self.write(b"".join(out))
         self.active_at = self.clock()
         self.trace.log("draft" if self.drafted else "place" if known else "send", self.page, render_ms=render_ms,
                        kB=sum(len(o) for o in out) / 1000, write_ms=self.trace.lap())
+
+    def slack(self, lay):
+        """How far beside a link a click may land, in page points: half a cell."""
+        return 0.5 * max(lay.cell_size_on_page(*self.doc.size(self.page)))
+
+    def web_links(self, lay):
+        """The cells where a click finds a link that leaves the document, as runs (row, col, length, uri)."""
+        size, slack, best = self.doc.size(self.page), self.slack(lay), {}
+        for link in self.doc.links(self.page):
+            for cell in lay.cells_near(link.rect, *size):
+                d = link.distance(*lay.cell_to_page(*cell, *size))
+                if d <= slack and (cell not in best or d < best[cell][0]):
+                    best[cell] = d, link.uri
+        runs = []
+        for (col, row), (_, uri) in sorted(best.items(), key=lambda item: item[0][::-1]):
+            if not uri:
+                continue
+            if runs and runs[-1][0] == row and runs[-1][1] + runs[-1][2] == col and runs[-1][3] == uri:
+                runs[-1][2] += 1
+            else:
+                runs.append([row, col, 1, uri])
+        return runs
+
+    def link_cells(self, runs):
+        """The bytes that make the blank cells under the page carry these links, for Cmd-click.
+
+        The image covers the cells, so nothing of this shows."""
+        if runs == self.linked:
+            return b""
+        out = [term.move(row, col) + b" " * n for row, col, n, _ in self.linked]
+        out += [term.move(row, col) + term.hyperlink(uri, " " * n).encode() for row, col, n, uri in runs]
+        self.linked = runs
+        return b"".join(out)
 
     def draw_status(self):
         cols, lines = self.term_size()
@@ -442,8 +479,7 @@ class Viewer:
         size = self.doc.size(self.page)
         at = self.lay.cell_to_page(col, row, *size)
         if at:
-            slack = 0.5 * max(self.lay.cell_size_on_page(*size))     # half a cell
-            link = self.doc.link_at(self.page, *at, slack=slack)
+            link = self.doc.link_at(self.page, *at, slack=self.slack(self.lay))
             if link:
                 self.follow(link)
 

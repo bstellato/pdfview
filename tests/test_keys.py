@@ -320,7 +320,8 @@ def test_draw_writes_one_frame(f):
     f.v.screen = None
     f.v.draw()
     out = f.written()
-    assert out.startswith(term.SYNC_BEGIN + term.DELETE_IMAGES + term.CLEAR + term.move(1, 31))
+    assert out.startswith(term.SYNC_BEGIN + term.DELETE_IMAGES + term.CLEAR)
+    assert term.move(1, 31) + b"\x1b_Ga=T" in out
     assert out.endswith(b"\x1b[m" + term.SYNC_END)
     assert out.count(b"\x1b_Ga=T,") == 1 and term.move(41, 1) in out
 
@@ -476,3 +477,55 @@ def test_idle_reloads_a_changed_file(tmp_path, sample):
 def test_reload_key(f):
     f.v.cache["x"] = b""
     assert f.keys("r") == "draw" and f.v.msg == "reloaded" and "x" not in f.v.cache
+
+
+# --- links for Cmd-click ----------------------------------------------------------
+def linked_cells(v):
+    return {(col + i, row): uri for row, col, n, uri in v.linked for i in range(n)}
+
+
+@pytest.mark.parametrize("keys", ["", "w", "wjj", "+++", "+++jjll", "ww-"])
+def test_cmd_click_and_click_agree_on_every_cell(f, keys):
+    f.keys(*keys)
+    f.now += 1
+    f.v.draw()
+    lay, size, cells = f.v.lay, f.v.doc.size(1), {}
+    for row in range(1, lay.rows + 1):
+        for col in range(1, lay.cols + 1):
+            at = lay.cell_to_page(col, row, *size)
+            link = at and f.v.doc.link_at(1, *at, slack=f.v.slack(lay))
+            if link and link.uri:
+                cells[col, row] = link.uri
+    assert linked_cells(f.v) == cells
+    if keys in ("", "wjj"):
+        assert set(cells.values()) == {"https://example.org/x"}
+
+
+def test_links_go_under_the_page_and_leave_with_it(f):
+    f.v.screen = None
+    f.v.draw()
+    out = f.written()
+    assert 0 < out.index(b"\x1b]8;;https://example.org/x\x1b\\ ") < out.index(b"\x1b_Ga=T")
+    (row, col, n, _), *_ = f.v.linked
+    f.out.clear()
+    f.now += 1
+    f.keys("n")
+    f.v.draw()
+    assert f.v.linked == [] and term.move(row, col) + b" " * n in f.written() and b"\x1b]8;;http" not in f.written()
+    f.out.clear()
+    f.v.draw()
+    assert term.move(row, col) not in f.written()     # only once
+
+
+def test_pages_passing_by_carry_no_links(f):
+    f.keys("n")
+    f.v.draw()
+    f.now += 0.05
+    f.keys("p")
+    f.v.cache.clear()
+    f.v.held.clear()
+    f.v.draw()
+    assert f.v.drafted and f.v.linked == []
+    f.now += 1
+    f.v.draw()
+    assert not f.v.drafted and f.v.linked

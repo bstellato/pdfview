@@ -135,3 +135,9 @@ def test_replies_about_images():
 def test_a_receipt_question_is_not_an_image():
     assert term.receipt(7) == b"\x1b_Gi=1000007,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
     assert term.place(5, 10, 4, report=True).endswith(b"q=1\x1b\\") and term.place(5, 10, 4).endswith(b"q=2\x1b\\")
+
+
+def test_a_url_cannot_break_out_of_its_hyperlink():
+    url = "https://a.b/x?q=1&r=[2]#%20~"
+    assert term.hyperlink(url, " ") == f"\x1b]8;;{url}\x1b\\ \x1b]8;;\x1b\\"
+    assert term.hyperlink("https://a.b/\x1b\\\x07 é", " ").startswith("\x1b]8;;https://a.b/%1B\\%07%20%C3%A9\x1b\\")

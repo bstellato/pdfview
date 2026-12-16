@@ -46,6 +46,16 @@ class Layout:
         return ((self.ox + u * self.view_w / self.full_w) * page_w,
                 (self.oy + v * self.view_h / self.full_h) * page_h)
 
+    def cells_near(self, rect, page_w, page_h):
+        """The screen cells on and just around a rectangle of the page, as (col, row)."""
+        def span(a, b, size, offset, part, first, count):
+            lo, hi = ((v / size - offset) / part * count for v in (a, b))
+            return range(first + max(0, int(lo) - 1), first + min(count, int(hi) + 2))
+
+        cols = span(rect[0], rect[2], page_w, self.ox, self.view_w / self.full_w, self.col0, self.box_cols)
+        rows = span(rect[1], rect[3], page_h, self.oy, self.view_h / self.full_h, self.row0, self.box_rows)
+        return [(col, row) for row in rows for col in cols]
+
     def cell_size_on_page(self, page_w, page_h):
         """Width and height of one screen cell, in page points."""
         return (self.view_w / self.full_w * page_w / self.box_cols,
