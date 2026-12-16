@@ -10,7 +10,9 @@ app, not the core next to us), after everything written before it has arrived.
 """
 import base64
 import re
+import string
 from dataclasses import dataclass
+from urllib.parse import quote
 
 ENTER = b"\x1b[?1049h\x1b[?25l\x1b[?2031h"        # alternate screen, hide cursor, theme-change reports
 LEAVE = b"\x1b[?2031l\x1b[m\x1b[?25h\x1b[?1049l"
@@ -101,6 +103,7 @@ def clipboard(text):
 
 def hyperlink(url, text):
     """OSC 8: text the terminal can open as a link."""
+    url = quote(url, safe=string.punctuation)         # a control character would end the sequence early
     return f"\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\"
 
 

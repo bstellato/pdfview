@@ -35,6 +35,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `w` | fit width / fit page |
 | `h` `j` `k` `l`, mouse wheel | pan; `j`/`k` turn the page at the edge |
 | click | follow a link |
+| Cmd-click | open a web link in the browser |
 | `f` | label the links on the page, then type a label |
 | `Ctrl-o`, `Tab` | back, forward after a jump |
 | `/`, `N` | search (matches are highlighted), next match |
@@ -45,10 +46,11 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `:` | command line: `:12`, `:150%`, `:noh`, `:help`, `:q` |
 | `q` | quit |
 
-A link inside the document jumps to its target. A link that leaves the document
-is copied to the clipboard (OSC 52) and shown on the bottom line as a terminal
-hyperlink (OSC 8), because the viewer usually runs on another machine than the
-browser.
+A click on a link inside the document jumps to its target. A web link opens in
+your browser with Cmd-click, right on the page (Ctrl-click in some terminals):
+the cells under the image carry it as a terminal hyperlink (OSC 8). That works
+also when the viewer runs on another machine. A plain click copies the link to
+the clipboard (OSC 52) and shows it on the bottom line.
 
 The bottom line follows the lualine theme in the dotfiles (Herdr graphite and
 paper palettes) and picks the palette from the pane's background.
