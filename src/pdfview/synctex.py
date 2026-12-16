@@ -8,7 +8,10 @@ import subprocess
 from dataclasses import dataclass
 
 GAP = 12.0                 # points between boxes that still belong together: about a line
-EDITOR = 'nvim --headless -c "VimtexInverseSearch %l \'%f\'"'
+LINE = 18.0                # height of a box that can be one line of text, with the math in it
+BLOCK = 60.0               # and of one that belongs to the text around it: taller ones are figures, or the page
+# vimtex quits this Neovim after the jump; qa! does when vimtex is missing
+EDITOR = 'nvim --headless -c "VimtexInverseSearch %l \'%f\'" -c "qa!"'
 
 
 @dataclass(frozen=True)
@@ -44,14 +47,20 @@ def _encloses(a, b):
     return a != b and a[0] <= b[0] + 0.5 and a[1] <= b[1] + 0.5 and a[2] >= b[2] - 0.5 and a[3] >= b[3] - 0.5
 
 
+def _height(box):
+    return box[3] - box[1]
+
+
 def _text_box(boxes):
     """One box around the lines of text a source line made.
 
-    synctex also lists the boxes around them, up to the whole page, and the page's header and
-    footer when the page ended on this line. So start from the best match and only add what
-    touches it in the same column."""
-    inner = [b for b in boxes if not any(_encloses(b, other) for other in boxes)]
-    x0, y0, x1, y1 = next((b for b in inner if b == boxes[0] or _encloses(boxes[0], b)), boxes[0])
+    synctex also lists the boxes around them, up to the whole page, the boxes inside them (a
+    formula, the word "Proof."), and the page's header and footer when the page ended on this line.
+    So start from the best match, and only add what touches it in the same column."""
+    inner = [b for b in boxes if _height(b) <= LINE or not any(_encloses(b, other) for other in boxes)]
+    first = next((b for b in inner if b == boxes[0] or _encloses(boxes[0], b)), boxes[0])
+    inner = [b for b in inner if _height(b) <= max(BLOCK, _height(first))]
+    x0, y0, x1, y1 = first
     grown = True
     while grown:
         grown = False

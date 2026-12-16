@@ -6,6 +6,8 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 ## Unreleased
 
 - Messages, copied links, and what you type now show in a row of their own below the bar, as in Neovim. The bar always names the section, and it lines up with Neovim's in a pane next to it.
+- Forward search highlights the whole line where it marked only a part: the first line of a proof, and many lines of equations and tables. A caption no longer highlights its whole figure.
+- A double-click no longer leaves a hidden Neovim running when vimtex is not loaded.
 
 ## 0.3.0 (2026-12-16)
 

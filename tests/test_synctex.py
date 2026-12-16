@@ -53,6 +53,14 @@ def test_parse_position():
     ([(1, 72, 72, 72, 72), (1, 100, 39, 500, 39), (6, 100, 200, 500, 212)], 6, (100, 200, 500, 212)),
     # lines joined one by one, each next to the one before
     ([(1, 100, 100, 500, 112), (1, 100, 140, 500, 152), (1, 100, 120, 500, 132)], 1, (100, 100, 500, 152)),
+    # the first line of a proof: "Proof." has a box of its own inside the line
+    ([(2, 20, 109, 315, 121), (2, 20, 111, 60, 121)], 2, (20, 109, 315, 121)),
+    # ... also when the box inside is the best match, and with the page around both
+    ([(2, 20, 111, 60, 121), (2, 20, 109, 315, 121), (2, 0, 0, 612, 792)], 2, (20, 109, 315, 121)),
+    # a caption does not pull in the figure above it
+    ([(1, 100, 400, 500, 410), (1, 100, 412, 500, 422), (1, 100, 50, 700, 395)], 1, (100, 400, 500, 422)),
+    # ... but a figure is found by its own line
+    ([(1, 100, 50, 500, 395)], 1, (100, 50, 500, 395)),
 ])
 def test_box_of_a_source_line(pdf, synctex_command, records, page, box):
     synctex_command(answer(*records))
@@ -237,7 +245,7 @@ def test_open_editor(tmp_path, monkeypatch):
     nvim, other = recorder(tmp_path, "nvim"), recorder(tmp_path, "other")
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     synctex.open_editor("/src/a b.tex", 12)
-    assert wait_for(nvim) == ["--headless", "-c", "VimtexInverseSearch 12 '/src/a b.tex'"]
+    assert wait_for(nvim) == ["--headless", "-c", "VimtexInverseSearch 12 '/src/a b.tex'", "-c", "qa!"]
     monkeypatch.setenv("PDFVIEW_EDITOR", "other --goto '%f:%l'")
     synctex.open_editor("/src/a b.tex", 12)
     assert wait_for(other) == ["--goto", "/src/a b.tex:12"]
