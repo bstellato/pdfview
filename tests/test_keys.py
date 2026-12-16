@@ -1,4 +1,6 @@
 """The viewer as a state machine: keys in, state and written bytes out. No terminal."""
+import re
+
 import pdfgen
 import pytest
 
@@ -341,7 +343,7 @@ def test_file_info_on_opening_and_on_demand(sample, monkeypatch):
     info = f'"{sample}" 5 pages'
     assert fake.v.status().text == info               # shown on opening, as vim does
     fake.keys("n")
-    assert fake.v.status().text == "? help"           # until the first key
+    assert fake.v.status().text == "" and fake.v.status().section == "Chapter 1.1"  # until the first key
     assert fake.keys("\x07") == "status" and fake.v.msg == info
     fake.keys("n", ":", "f", "\r")
     assert fake.v.msg == info
@@ -529,3 +531,112 @@ def test_pages_passing_by_carry_no_links(f):
     f.now += 1
     f.v.draw()
     assert not f.v.drafted and f.v.linked
+
+
+# --- table of contents ------------------------------------------------------------
+def screen_text(f):
+    """What the contents view has on each line, with runs of spaces between title and page shortened."""
+    return [re.sub(r"(?<=\S) {2,}", " ", re.sub(r"\x1b\[[0-9;]*m", "", row)).rstrip() for row in f.v.rows[1:]]
+
+
+def test_contents_open_on_the_current_section_and_jump(f):
+    f.keys("n")
+    assert f.keys("c") == "draw" and f.v.in_contents
+    f.out.clear()
+    f.v.draw()
+    assert screen_text(f)[:5] == ["  ▾ Part one 1", "▌ Chapter 1.1 2", "      Chapter 1.2 3", "    Part two 4", ""]
+    assert b"CONTENTS" in f.written() and term.CLEAR not in f.written()
+    assert f.keys("G") == "draw" and f.keys("G") == "status"         # the cursor is there already
+    f.out.clear()
+    f.v.draw()
+    assert f.written().count(term.CLEAR_LINE) == 2                   # only the two lines that changed
+    assert f.keys("\r") == "draw" and f.v.page == 4 and not f.v.in_contents
+    f.v.draw()
+    assert f.v.rows is None and f.v.status().section == "Part two"
+    f.keys("\x0f")
+    assert f.v.page == 2
+
+
+def test_contents_close_without_moving(f):
+    for close in ("q", "c", "\x1b"):
+        f.keys("c", "j", "j", close)
+        assert f.v.page == 1 and not f.v.in_contents and not f.v.back
+    assert f.keys("q") == "quit"
+
+
+def test_contents_command_and_filter(f):
+    f.keys(":", *"toc", "\r")
+    assert f.v.in_contents and f.v.status().section.startswith("Enter go")
+    f.keys("/", *"two")
+    assert f.v.status().text == "/two█" and f.v.status().mode == "CONTENTS"
+    f.keys("\r")
+    assert f.v.page == 4
+
+
+def test_contents_with_the_mouse(f):
+    f.keys("c")
+    f.v.draw()
+    f.keys("\x1b[<65;5;5M", "\x1b[<65;5;5M", "\x1b[<64;5;5M")
+    assert f.v.contents.cursor == 1
+    f.keys("/", "\x1b[<65;5;5M")
+    assert f.v.contents.filter == ""                                 # the wheel does not type
+    f.keys("\x1b", "\x1b[<2;5;3M", "\x1b[<2;5;3m", *click(5, 41), *click(5, 30))
+    assert f.v.in_contents
+    f.keys(*click(5, 3))
+    assert f.v.page == 3 and not f.v.in_contents
+
+
+def test_contents_jump_lands_on_the_section_when_zoomed(tmp_path):
+    path = tmp_path / "two.pdf"
+    path.write_bytes(pdfgen.build([{}, dict(text=[(72, 100, 20, "a")])],
+                                  outline=[(1, "Top", 1), (1, "High", (2, 80)), (1, "Low", (2, 240))]))
+    fake = Fake(Document(str(path)))
+    fake.keys("+", "+", "+", "c", "G", "\r")
+    assert fake.v.page == 2 and fake.v.oy == pytest.approx(0.3)
+    assert fake.v.status().section == "Low"                          # not High, which starts on the same page
+    fake.keys("p", "n")
+    assert fake.v.status().section == "Low"
+    fake.keys("g", "n")
+    fake.v.picked = None
+    assert fake.v.status().section == "High"
+
+
+def test_no_contents(tmp_path):
+    path = tmp_path / "plain.pdf"
+    path.write_bytes(pdfgen.build([{}]))
+    fake = Fake(Document(str(path)))
+    assert fake.keys("c") == "status" and "no table of contents" in fake.v.msg and not fake.v.in_contents
+    fake.keys("x")
+    assert fake.v.status().section == "? help"
+
+
+def test_contents_follow_a_changed_file(tmp_path, sample):
+    import os
+    import shutil
+    import time
+    path = tmp_path / "live.pdf"
+    shutil.copy(sample, path)
+    fake = Fake(Document(str(path)))
+    fake.keys("c")
+    fake.v.draw()
+    for n, outline in enumerate([[(1, "New one", 1)], []], 1):
+        path.write_bytes(pdfgen.build([{}], outline=outline))
+        os.utime(path, (time.time() + 5 * n, time.time() + 5 * n))
+        assert fake.v.idle() == "draw"
+        fake.v.draw()
+        assert fake.v.in_contents == bool(outline)
+        assert not outline or screen_text(fake)[0].startswith("▌ New one")
+    assert "no table of contents" in fake.v.msg
+
+
+def test_contents_redraw_after_a_resize(f):
+    f.keys("c")
+    f.v.draw()
+    f.size = (60, 20)
+    f.out.clear()
+    f.v.draw()
+    assert f.written().count(term.CLEAR_LINE) == 19 and len(f.v.rows) == 20
+    f.keys("q")
+    f.out.clear()
+    f.v.draw()
+    assert term.CLEAR in f.written() and b"\x1b_Ga=T" in f.written()

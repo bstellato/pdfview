@@ -37,6 +37,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | click | follow a link |
 | Cmd-click | open a web link in the browser |
 | `f` | label the links on the page, then type a label |
+| `c` | table of contents (also `:toc`) |
 | `Ctrl-o`, `Tab` | back, forward after a jump |
 | `/`, `N` | search (matches are highlighted), next match |
 | `d` | dark page: recolor paper and ink to the pane's colors |
@@ -51,6 +52,12 @@ your browser with Cmd-click, right on the page (Ctrl-click in some terminals):
 the cells under the image carry it as a terminal hyperlink (OSC 8). That works
 also when the viewer runs on another machine. A plain click copies the link to
 the clipboard (OSC 52) and shows it on the bottom line.
+
+The table of contents takes the place of the page. `j`/`k`, `g`/`G`, PgUp/PgDn, and
+the wheel move; `h`/`l` fold and unfold; `/` filters by words in the title. Enter or
+a click jumps to the section, `q` closes. It opens on the section you are in, which
+the bottom line names while you read. A long outline starts folded except around
+that section.
 
 The bottom line follows the lualine theme in the dotfiles (Herdr graphite and
 paper palettes) and picks the palette from the pane's background.

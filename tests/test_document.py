@@ -244,3 +244,14 @@ def test_rough_pages_are_small_and_keep_the_paper_color(colors):
     assert len(rough) < len(sharp) and decode(rough).size == decode(sharp).size
     assert len(decode(rough).getcolors()) <= 16
     assert decode(rough).getpixel((2, 2)) == decode(sharp).getpixel((2, 2)) == (colors[0] if colors else (255,) * 3)
+
+
+def test_outline_titles_are_one_clean_line(tmp_path):
+    import pdfgen
+    path = tmp_path / "odd.pdf"
+    title = ("\ufeff" + "A\x07[2J  title\non two lines ").encode("utf-16-be").decode("latin-1")
+    path.write_bytes(pdfgen.build([{}], outline=[(1, title, (1, 200))]))
+    doc = Document(str(path))
+    (heading,) = doc.outline()
+    assert heading.title == "A [2J title on two lines" and doc.heading_top(heading) == pytest.approx(0.25)
+    assert doc.heading_top(Heading(1, "x", None)) is None and doc.outline() is doc.outline()

@@ -99,6 +99,9 @@ class Pane(Fake):
     def check(self, sharp=True):
         """One image on screen: the current view, at full quality unless told otherwise."""
         import base64
+        if self.v.in_contents:
+            assert not self.screen.shown and self.v.rows
+            return
         assert len(self.screen.shown) == 1
         (image_id, box), = self.screen.shown.items()
         lay = self.v.layout()
@@ -145,9 +148,12 @@ def test_random_keys_always_end_on_the_right_sharp_page(sample, monkeypatch):
         for _ in range(60):
             what = rng.random()
             if what < 0.7:
-                pane.press(rng.choice("nnnnppjjkkiowd0gG") if rng.random() < 0.95 else "r",
+                pane.press(rng.choice("nnnnppjjkkiowd0gGch\r") if rng.random() < 0.95 else "r",
                            after=rng.choice([0.05, 0.05, 1]), hear=rng.random() < 0.5)
-                if pane.screen.lossy and not pane.screen.shown:     # blank until the terminal says why
+                if pane.v.in_contents and rng.random() < 0.3:
+                    pane.press("q")
+                if pane.screen.lossy and not pane.screen.shown and not pane.v.in_contents:
+                    # blank until the terminal says why
                     pane.hear() if pane.answers else pane.press("r")
                 if pane.v.late:
                     assert pane.v.busy() and len(pane.screen.shown) == 1
@@ -156,6 +162,7 @@ def test_random_keys_always_end_on_the_right_sharp_page(sample, monkeypatch):
                 if rng.random() < 0.3:
                     pane.v.idle() != "draw" or pane.v.draw()
             elif what < 0.73:
+                pane.press("q") if pane.v.in_contents else None
                 pane.screen.lose()
                 pane.press("n" if pane.v.page < 5 else "p")
                 pane.press("r") if not pane.answers else pane.rest()
@@ -234,6 +241,25 @@ def test_held_images_stay_under_the_limit(sample, monkeypatch):
         pane.check()
         held = [h.size for h in pane.v.held.values()]
         assert sum(held) <= 2.2 * size or len(held) == 1
+
+
+def test_contents_take_the_page_away_and_bring_it_back_for_free(pane):
+    pane.rest()
+    before = pane.screen.sent
+    pane.press("c")
+    assert pane.screen.shown == {} and pane.screen.images and pane.v.in_contents
+    pane.press("q")
+    pane.check()
+    assert pane.screen.sent == before
+    pane.press("c", "j", "j")                         # Chapter 1.2, page 3
+    pane.rest()
+    sent = pane.screen.sent
+    assert sent > before
+    pane.press("\r")
+    pane.check()
+    assert pane.v.page == 3 and pane.screen.sent == sent             # it went ahead while the cursor was on it
+    pane.press("\x0f")
+    assert pane.v.page == 1
 
 
 def test_reload_and_pager_start_from_scratch(pane):

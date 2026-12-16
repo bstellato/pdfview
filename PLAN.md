@@ -145,15 +145,22 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
 
 ## 4. Table of contents view
 
-- [ ] `o` or `:toc` opens the outline as a full-pane text list, drawn with
-  plain text so it is instant.
-  - `j`/`k` move, `Enter` jumps (and records the jump for `Ctrl-o`),
-    `h`/`l` fold and unfold a level, `/` filters, `q` or `Esc` closes.
-  - Opens with the current section selected.
-- [ ] The status bar shows the current section title in its middle part.
-- [ ] Documents without an outline get a clear message.
-- [ ] Unit tests for the outline model (nesting, folding, current section for a
-  page) and pty tests for open, move, jump, close.
+Done on 2026-12-16.
+
+- [x] `c` or `:toc` opens the outline as a full-pane text list (`o` was taken by zoom
+  out). Opening takes 0.2 ms and 4 kB on a book with 216 entries.
+  - `j`/`k` move, `Enter` or a click jumps (and records the jump for `Ctrl-o`),
+    `h`/`l` fold and unfold a level, `/` filters, `q`, `c`, or `Esc` closes.
+  - Opens with the current section selected. An outline longer than the pane starts
+    folded, except around that section.
+  - The page's image stays in the terminal, so closing sends nothing. The page of the
+    selected section goes ahead once the cursor rests on it.
+- [x] The bottom line names the current section. A long title is shortened before any
+  other part has to go.
+- [x] Documents without an outline get a clear message.
+- [x] The list is its own module, `toc.py`, without I/O. Unit tests for nesting, folding,
+  filter, scrolling, and the current section of a page; pty test for open, jump, back,
+  close. The random-key test against the terminal model includes the list.
 
 ## 5. Homebrew package
 

@@ -149,8 +149,8 @@ def test_click_internal_link_and_back(view):
 
 
 def test_click_outside_links_does_nothing(view):
-    view.send(click(80, 30)).settle().expect(" 1:5 ", "? help")
-    view.send(click(5, 5)).settle().expect(" 1:5 ", "? help")
+    view.send(click(80, 30)).settle().expect(" 1:5 ", "NORMAL  Part one ")
+    view.send(click(5, 5)).settle().expect(" 1:5 ", "NORMAL  Part one ")
 
 
 def test_click_external_link_copies_and_shows_url(view):
@@ -331,3 +331,10 @@ def test_a_receipt_that_comes_after_quitting_does_not_reach_the_shell(view):
     assert view.exited()
     view.pump()
     assert b"^[_G" not in view.buf                               # what a shell would echo
+
+
+def test_contents_open_jump_and_come_back(view):
+    view.send("c").expect("CONTENTS", "Enter go", " 1:5 ").expect_output(b"Chapter 1.2")
+    view.send("jj\r").expect("NORMAL", "Chapter 1.2", " 3:5 ").expect_output(b"\x1b_Ga=")
+    view.send("\x0f").expect("Part one", " 1:5 ")
+    view.send("cq").expect("NORMAL", " 1:5 ")
