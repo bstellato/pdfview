@@ -65,7 +65,7 @@ def forward(pdf, line, column, tex):
     """The Place of a source line in the PDF. ValueError, with a message for people, when there is none."""
     base = os.path.splitext(pdf)[0]
     if not any(os.path.exists(base + end) for end in (".synctex.gz", ".synctex")):
-        raise ValueError(f"no {os.path.basename(base)}.synctex.gz next to the PDF: compile with -synctex=1")
+        raise ValueError(f"no {os.path.basename(base)}.synctex.gz yet: compile again (with -synctex=1)")
     try:
         run = subprocess.run(["synctex", "view", "-i", f"{line}:{column}:{tex}", "-o", pdf],
                              capture_output=True, text=True, errors="replace", timeout=20, check=False)
