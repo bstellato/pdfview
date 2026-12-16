@@ -1,8 +1,9 @@
 """The terminal protocol: the bytes pdfview writes and how it reads replies. No I/O here.
 
-Images use the kitty graphics protocol in one form only: transmit and display
-in one step (a=T) as PNG. Herdr showed blank pages for an image uploaded first
-(a=t) and placed later (a=p), so that form must not come back without a check.
+Images use the kitty graphics protocol, as PNG: either sent and shown in one
+step (a=T), or uploaded (a=t) and shown later (a=p) with nothing left to send.
+Never clear the screen (CLEAR) between an upload and its `place`: that drops
+every image, and the page stays blank (seen in Herdr, 2026-12-15).
 """
 import base64
 import re
@@ -11,6 +12,7 @@ from dataclasses import dataclass
 ENTER = b"\x1b[?1049h\x1b[?25l\x1b[?2031h"        # alternate screen, hide cursor, theme-change reports
 LEAVE = b"\x1b[?2031l\x1b[m\x1b[?25h\x1b[?1049l"
 MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h\x1b[?1006h", b"\x1b[?1006l\x1b[?1000l"
+FOCUS_ON, FOCUS_OFF = b"\x1b[?1004h", b"\x1b[?1004l"
 SHOW_CURSOR, HIDE_CURSOR = b"\x1b[?25h", b"\x1b[?25l"
 SYNC_BEGIN, SYNC_END = b"\x1b[?2026h", b"\x1b[?2026l"
 QUERY_CELL = b"\x1b[16t"
@@ -21,7 +23,8 @@ CHUNK = 4096
 
 _REPLY = re.compile(r"\x1b\[6;(\d+);(\d+)t"                                             # cell size
                     r"|\x1b\]1([01]);rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)(?:\x1b\\|\x07)"   # fg, bg
-                    r"|\x1b\[\?997;([12])n")                                             # theme changed
+                    r"|\x1b\[\?997;([12])n"                                              # theme changed
+                    r"|\x1b\[([IO])")                                                    # focus in, out
 _KEY = re.compile(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[0-9;]*[A-Za-z~]|.", re.DOTALL)
 _MOUSE = re.compile(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
 # An escape sequence cut off by the end of a read: hold it until the rest arrives.
@@ -41,15 +44,42 @@ def move(row, col):
     return b"\x1b[%d;%dH" % (row, col)
 
 
-def image(png, cols, rows):
-    """A PNG shown at the cursor, scaled into cols x rows cells, cursor left in place."""
+def _transmit(control, png):
     data = base64.b64encode(png)
     chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)] or [b""]
     out = []
     for i, chunk in enumerate(chunks):
-        head = b"a=T,f=100,c=%d,r=%d,C=1,q=2," % (cols, rows) if i == 0 else b""
+        head = control + b"," if i == 0 else b""
         out.append(b"\x1b_G" + head + b"m=%d;" % (i < len(chunks) - 1) + chunk + b"\x1b\\")
     return b"".join(out)
+
+
+def image(png, cols, rows, image_id=None):
+    """A PNG shown at the cursor, scaled into cols x rows cells, cursor left in place.
+
+    With an id the terminal keeps the image, so it can be placed again or deleted by id."""
+    name = b"i=%d," % image_id if image_id else b""
+    return _transmit(b"a=T,f=100," + name + b"c=%d,r=%d,C=1,q=2" % (cols, rows), png)
+
+
+def upload(png, image_id):
+    """Send a PNG without showing it. `place` shows it later, with nothing left to transfer."""
+    return _transmit(b"a=t,f=100,i=%d,q=2" % image_id, png)
+
+
+def place(image_id, cols, rows):
+    """Show an uploaded image at the cursor, scaled into cols x rows cells."""
+    return b"\x1b_Ga=p,i=%d,c=%d,r=%d,C=1,q=2\x1b\\" % (image_id, cols, rows)
+
+
+def unplace(image_id):
+    """Take an image off the screen but keep it in the terminal."""
+    return b"\x1b_Ga=d,d=i,i=%d,q=2\x1b\\" % image_id
+
+
+def free(image_id):
+    """Take an image off the screen and out of the terminal's memory."""
+    return b"\x1b_Ga=d,d=I,i=%d,q=2\x1b\\" % image_id
 
 
 def clipboard(text):
@@ -82,7 +112,8 @@ def _color(parts):
 class Input:
     """Turns what the terminal sends into key presses and reply events.
 
-    Events: ("cell", (height, width)), ("fg", rgb), ("bg", rgb), ("theme", None).
+    Events: ("cell", (height, width)), ("fg", rgb), ("bg", rgb), ("theme", None),
+    ("focus", True or False).
     A sequence split across two reads is held back; flush() releases what is
     held, for when nothing more arrives (a lone Escape key looks like a start).
     """
@@ -101,8 +132,10 @@ class Input:
                 events.append(("cell", (int(m.group(1)), int(m.group(2)))))
             elif m.group(3):
                 events.append(("bg" if m.group(3) == "1" else "fg", _color(m.group(4, 5, 6))))
-            else:
+            elif m.group(7):
                 events.append(("theme", None))
+            else:
+                events.append(("focus", m.group(8) == "I"))
         return _KEY.findall(_REPLY.sub("", text)), events
 
     def flush(self):

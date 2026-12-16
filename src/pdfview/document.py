@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
-from PIL import ImageDraw, ImageFont
+from PIL import ImageChops, ImageDraw, ImageFont
 
 HINT_KEYS = "asdfghjklqwertyuiopzxcvbnm"
 HIGHLIGHT = (255, 217, 51)
@@ -39,6 +39,12 @@ def hint_labels(n):
     if n <= len(HINT_KEYS):
         return list(HINT_KEYS[:n])
     return [a + b for a in HINT_KEYS for b in HINT_KEYS][:n]
+
+
+def is_gray(image):
+    """True when an RGB image has no color in it, so one channel carries everything."""
+    r, g, b = image.split()
+    return ImageChops.difference(r, g).getbbox() is None and ImageChops.difference(g, b).getbbox() is None
 
 
 def png_encode(image):
@@ -228,18 +234,24 @@ class Document:
     def render(self, n, scale, clip, colors=None, query="", hints=False):
         """PNG bytes of a page region.
 
-        scale: pixels per point. clip: x0, y0, x1, y1 in view space.
+        scale: pixels per point, one number or (across, down). clip: x0, y0, x1, y1 in view space.
         colors: (paper, ink) RGB tuples to recolor white and black, or None.
         query: text whose matches are highlighted. hints: draw link labels.
         """
         w, h = self.size(n)
         x0, y0 = max(0.0, clip[0]), max(0.0, clip[1])
         x1, y1 = min(w, clip[2]), min(h, clip[3])
-        bitmap = self.page(n).render(scale=scale, crop=(x0, h - y1, w - x1, y0), rev_byteorder=True)
+        sx, sy = scale if isinstance(scale, tuple) else (scale, scale)
+        width, height = max(1, round((x1 - x0) * sx)), max(1, round((y1 - y0) * sy))
+        # pypdfium2's own render() takes one scale and rounds up, so call PDFium directly.
+        bitmap = pdfium.PdfBitmap.new_native(width, height, raw.FPDFBitmap_BGR, rev_byteorder=True)
+        bitmap.fill_rect((255, 255, 255, 255), 0, 0, width, height)
+        raw.FPDF_RenderPageBitmap(bitmap, self.page(n), -round(x0 * sx), -round(y0 * sy), round(w * sx), round(h * sy),
+                                  0, raw.FPDF_ANNOT | raw.FPDF_REVERSE_BYTE_ORDER)
         image = bitmap.to_pil().convert("RGB")
 
         def to_px(r):
-            return ((r[0] - x0) * scale, (r[1] - y0) * scale, (r[2] - x0) * scale, (r[3] - y0) * scale)
+            return ((r[0] - x0) * sx, (r[1] - y0) * sy, (r[2] - x0) * sx, (r[3] - y0) * sy)
 
         marks = [(to_px(r), HIGHLIGHT, 0.4, None) for r in self.matches(n, query)]
         if hints:
@@ -247,11 +259,12 @@ class Document:
             marks += [(to_px(link.rect), LINK_TINT, 0.18, label)
                       for link, label in zip(links, hint_labels(len(links)), strict=True)]
         if marks:
-            self._overlay(image, marks, scale)
+            self._overlay(image, marks, sx)
         if colors:
             paper, ink = colors
             image = image.point([round(ink[c] + (paper[c] - ink[c]) * v / 255) for c in range(3) for v in range(256)])
-        return png_encode(image)
+        # A page without color goes out as grayscale: the same picture in about half the bytes.
+        return png_encode(image.convert("L") if is_gray(image) else image)
 
     @staticmethod
     def _overlay(image, marks, scale):

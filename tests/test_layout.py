@@ -61,9 +61,20 @@ def test_clip_is_the_shown_region_in_points():
 
 def test_scale_follows_quality_and_respects_the_pixel_cap():
     v = lay()
-    assert v.scale(600, 2.0, 10_000_000) == pytest.approx(2.0)              # 600 px shown at 2x
-    capped = v.scale(600, 2.0, 480_000)                                     # exactly the 1x pixel count
-    assert capped == pytest.approx(1.0)
+    assert v.scale(*A4, 2.0, 10_000_000) == pytest.approx((2.0, 2.0))       # 600 px shown at 2x
+    assert v.scale(*A4, 2.0, 480_000) == pytest.approx((1.0, 1.0))          # capped at the 1x pixel count
+
+
+@pytest.mark.parametrize("kw", [{}, {"zoom": 1.3}, {"zoom": 4.0, "ox": 0.2, "oy": 0.6}, {"fit_width": True}])
+@pytest.mark.parametrize("cell", [(20, 10), (41, 18), (33, 15)])
+def test_image_has_exactly_the_pixels_of_its_box(kw, cell):
+    """At quality 1 the terminal then shows it pixel for pixel."""
+    page = (612, 792)
+    v = layout.compute(97, 40, cell, page, **kw)
+    sx, sy = v.scale(*page, 1.0, 10**9)
+    x0, y0, x1, y1 = v.clip(*page)
+    assert ((x1 - x0) * sx, (y1 - y0) * sy) == pytest.approx((v.box_cols * cell[1], v.box_rows * cell[0]))
+    assert sx == pytest.approx(sy, rel=0.02)                                # the page keeps its shape
 
 
 @pytest.mark.parametrize("kw", [{}, {"zoom": 2.0, "oy": 0.3}, {"zoom": 4.0, "ox": 0.2, "oy": 0.6},

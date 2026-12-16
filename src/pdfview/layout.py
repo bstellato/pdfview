@@ -20,16 +20,23 @@ class Layout:
     oy: float
     max_ox: float
     max_oy: float
+    cell_w: float          # a cell in display pixels
+    cell_h: float
 
     def clip(self, page_w, page_h):
         """The shown region in page points: x0, y0, x1, y1."""
         x0, y0 = self.ox * page_w, self.oy * page_h
         return x0, y0, x0 + self.view_w / self.full_w * page_w, y0 + self.view_h / self.full_h * page_h
 
-    def scale(self, page_w, quality, max_pixels):
-        """Render scale in pixels per point, capped so the image stays under max_pixels."""
-        quality = min(quality, (max_pixels / (self.view_w * self.view_h)) ** 0.5)
-        return self.full_w * quality / page_w
+    def scale(self, page_w, page_h, quality, max_pixels):
+        """Pixels per point, across and down, for an image of `quality` pixels per display pixel.
+
+        The two differ by under one cell over the page: the image then has exactly the
+        pixels of its box, and at quality 1 the terminal shows it without resampling."""
+        w, h = self.box_cols * self.cell_w, self.box_rows * self.cell_h
+        quality = min(quality, (max_pixels / (w * h)) ** 0.5)
+        x0, y0, x1, y1 = self.clip(page_w, page_h)
+        return w * quality / (x1 - x0), h * quality / (y1 - y0)
 
     def cell_to_page(self, col, row, page_w, page_h):
         """Center of a screen cell (1-based) as a point on the page, or None outside the page box."""
@@ -65,7 +72,7 @@ def compute(cols, lines, cell, page_size, zoom=1.0, fit_width=False, ox=0.0, oy=
     box_rows = max(1, min(rows, round(view_h / ch)))
     return Layout(cols, rows, (cols - box_cols) // 2 + 1, (rows - box_rows) // 2 + 1, box_cols, box_rows,
                   full_w, full_h, view_w, view_h,
-                  max(0.0, min(ox, max_ox)), max(0.0, min(oy, max_oy)), max_ox, max_oy)
+                  max(0.0, min(ox, max_ox)), max(0.0, min(oy, max_oy)), max_ox, max_oy, cw, ch)
 
 
 def clamp_zoom(zoom):
