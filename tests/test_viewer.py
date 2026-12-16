@@ -131,7 +131,8 @@ def click(col, row):
 
 def test_starts_and_draws_one_step_png(view):
     view.expect_output(b"\x1b_Ga=T,f=100,i=", b",c=60,r=40,C=1,q=2,m=")
-    assert b"a=t," not in view.buf and b"a=p," not in view.buf   # Herdr loses upload-then-place
+    first = view.buf[:view.buf.index(term.SYNC_END)]             # pages sent ahead may follow at any moment
+    assert first.count(b"\x1b_Ga=T,") == 1 and b"a=t," not in first and b"a=p," not in first
 
 
 def test_page_turns(view):
