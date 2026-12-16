@@ -727,7 +727,8 @@ class Viewer:
     def show_text(self, text):
         termios.tcsetattr(0, termios.TCSADRAIN, self.cooked)
         try:
-            subprocess.run(["less", "-c"], input=text.encode(), check=False)
+            # -X: less would otherwise leave our screen on its way out, and the viewer would draw over the shell's
+            subprocess.run(["less", "-cX"], input=text.encode(), check=False)
         finally:
             keys_mode()
 

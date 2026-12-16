@@ -7,6 +7,7 @@ works in page space (origin bottom left, unrotated); the conversion lives here.
 import ctypes
 import io
 import os
+import re
 import struct
 import zlib
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 HINT_KEYS = "asdfghjklqwertyuiopzxcvbnm"
 HIGHLIGHT = (255, 217, 51)
 LINK_TINT = (89, 153, 255)
+_HYPHEN = re.compile(r"(?<=[^\W\d_])\x02(?=[^\W\d_])")      # how PDFium reports a word hyphenated at a line end
+_NAMELESS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")   # symbols whose font does not say what they are
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,11 @@ def hint_labels(n):
     if n <= len(HINT_KEYS):
         return list(HINT_KEYS[:n])
     return [a + b for a in HINT_KEYS for b in HINT_KEYS][:n]
+
+
+def readable(text):
+    """PDFium's text without control characters: less would show them as ^B."""
+    return _NAMELESS.sub("\ufffd", _HYPHEN.sub("", text))
 
 
 def is_gray(image):
@@ -230,7 +238,8 @@ class Document:
 
     # --- text -------------------------------------------------------------------
     def text(self, n):
-        return self.textpage(n).get_text_bounded()
+        """The text of a page: hyphenated words joined again, unknown symbols as the replacement character."""
+        return readable(self.textpage(n).get_text_bounded())
 
     def matches(self, n, query):
         """Rectangles (view space) of every match of query on a page, case ignored."""
