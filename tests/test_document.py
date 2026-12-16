@@ -6,7 +6,7 @@ import time
 import pytest
 from conftest import BOX_VIEW, decode
 
-from pdfview.document import Document, Heading, hint_labels, png_encode
+from pdfview.document import Document, Heading, hint_labels, png_encode, readable
 
 FULL = (0, 0, 600, 800)
 
@@ -158,6 +158,11 @@ def test_outline_empty(tmp_path):
 # --- text ---------------------------------------------------------------------
 def test_text(sample):
     assert "Page 2 heading" in Document(sample).text(2)
+
+
+def test_text_has_no_control_characters():
+    assert readable("compli\x02cated: x \x17 0, \x02x\x15\r\nnext\tline") == \
+        "complicated: x \ufffd 0, \ufffdx\ufffd\r\nnext\tline"
 
 
 def test_find_wraps_and_ignores_case(sample):

@@ -226,10 +226,12 @@ def test_reload_when_the_file_changes(tmp_path, sample):
 
 
 def test_text_pager_and_back(view):
+    start = len(view.buf)
     view.send("t").expect_raw(b"Page 1 heading", b"see page four")
     assert b"\x1b[?1006l" in view.buf[view.mark:]                 # mouse reporting off while less runs
     view.send("q").expect_output(b"\x1b[?1000h", b"\x1b_Ga=T,f=100")   # back: mouse on, page redrawn
     view.send("n").expect(" 2:5 ")                                # and keys work again
+    assert b"\x1b[?1049" not in view.buf[start:]                  # never on the shell's screen in between
 
 
 def test_sigterm_leaves_the_terminal_clean(view):
