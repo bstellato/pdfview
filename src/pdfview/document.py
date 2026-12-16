@@ -9,7 +9,7 @@ import io
 import os
 import struct
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
@@ -36,8 +36,9 @@ class Link:
 @dataclass(frozen=True)
 class Heading:
     level: int             # 1 for top-level entries
-    title: str
+    title: str             # one line of printable text
     page: int | None       # 1-based; None when the entry has no page target
+    dest: object = field(default=None, repr=False, compare=False)      # for Document.heading_top
 
 
 def hint_labels(n):
@@ -105,7 +106,7 @@ class Document:
             raise ValueError(f"{self.path} has no pages")
         self.close()
         self.pdf, self.pages, self.mtime = pdf, len(pdf), mtime
-        self._pages, self._text, self._links = {}, {}, {}
+        self._pages, self._text, self._links, self._outline = {}, {}, {}, None
 
     def close(self):
         if self.pdf is not None:
@@ -209,13 +210,23 @@ class Document:
 
     # --- outline --------------------------------------------------------------
     def outline(self):
+        if self._outline is None:
+            self._outline = self._read_outline()
+        return self._outline
+
+    def _read_outline(self):
         out = []
         for item in self.pdf.get_toc():
             dest = item.get_dest()
             index = dest.get_index() if dest else None
             page = index + 1 if index is not None and 0 <= index < self.pages else None
-            out.append(Heading(item.level + 1, item.get_title(), page))
+            title = "".join(ch if ch.isprintable() else " " for ch in item.get_title())
+            out.append(Heading(item.level + 1, " ".join(title.split()), page, dest))
         return out
+
+    def heading_top(self, heading):
+        """Where on its page a heading is, as a fraction from the top, or None."""
+        return self._dest_top(heading.page, heading.dest.raw) if heading.page and heading.dest else None
 
     # --- text -------------------------------------------------------------------
     def text(self, n):

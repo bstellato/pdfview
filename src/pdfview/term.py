@@ -24,6 +24,7 @@ QUERY_CELL = b"\x1b[16t"
 QUERY_COLORS = b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\"
 DELETE_IMAGES = b"\x1b_Ga=d,d=A,q=2\x1b\\"
 CLEAR = b"\x1b[m\x1b[2J"
+CLEAR_LINE = b"\x1b[m\x1b[K"      # from the cursor on; unlike CLEAR, this leaves images alone
 CHUNK = 4096
 RECEIPT = 1_000_000        # image ids from here on number receipts, not images
 
@@ -49,6 +50,14 @@ def title(text):
 
 def move(row, col):
     return b"\x1b[%d;%dH" % (row, col)
+
+
+def foreground(color):
+    return "\x1b[38;2;{};{};{}m".format(*color)
+
+
+def background(color):
+    return "\x1b[48;2;{};{};{}m".format(*color)
 
 
 def _transmit(control, png):

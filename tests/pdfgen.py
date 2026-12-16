@@ -19,7 +19,7 @@ def build(pages, outline=(), named=None, width=600, height=800):
         links:  [((x0, y0, x1, y1), target)]     target: ("page", n, y) | ("uri", url)
                                                          | ("named", name) | ("remote", file)
         rotate: 0, 90, 180, 270
-    outline: [(level, title, page)] with levels starting at 1
+    outline: [(level, title, page or (page, y))] with levels starting at 1
     named:   {name: (page, y)} named destinations
     """
     objs = {}                                   # number -> body bytes
@@ -84,7 +84,8 @@ def build(pages, outline=(), named=None, width=600, height=800):
         for num, (_level, title, page) in zip(nums, outline, strict=True):
             sibs = children[parent[num]]
             k = sibs.index(num)
-            body = f"<< /Title ({_esc(title)}) /Parent {parent[num]} 0 R /Dest {dest(page, 0)}"
+            target = dest(*page) if isinstance(page, tuple) else dest(page, 0)
+            body = f"<< /Title ({_esc(title)}) /Parent {parent[num]} 0 R /Dest {target}"
             if k > 0:
                 body += f" /Prev {sibs[k - 1]} 0 R"
             if k < len(sibs) - 1:

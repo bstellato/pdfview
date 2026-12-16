@@ -12,6 +12,8 @@ a graphics capability query. The bottom line follows the nvim lualine theme
   h j k l / arrows     pan (j/k turn the page at the edge); the wheel scrolls
   click                follow a link      f             label the links, type a label
   Cmd-click            open a web link (Ctrl-click in some terminals)
+  c                    table of contents (also :toc): j/k move, h/l fold, / filter,
+                       Enter or a click jumps, q closes
   Ctrl-o / Tab         back / forward after a jump
   Ctrl-g               show the file's path and page count (also :f)
   /                    search text        N             next match
@@ -40,7 +42,7 @@ import time
 import tty
 from dataclasses import dataclass
 
-from . import layout, statusline, term
+from . import layout, statusline, term, toc
 from .document import hint_labels
 
 MAX_PNG = 2_500_000   # Herdr drops images somewhere between 3 and 8 MB
@@ -125,6 +127,10 @@ class Viewer:
         self.count, self.msg, self.url, self.query = "", "", "", ""
         self.msg = self.file_info()      # shown until the first key, as vim does on opening a file
         self.input = None                # [":" or "/", text] while typing on the bottom line
+        self.contents = None             # the table of contents, once it was opened
+        self.in_contents = False         # it is on screen instead of the page
+        self.rows = None                 # what each line of it shows; None: the page is on screen
+        self.picked = None               # the heading last jumped to
         self.hints = None                # typed label prefix while link labels are shown
         self.back, self.forward = [], []  # jump history: (page, oy)
         self.lay = None                  # layout of the last draw, for mouse clicks
@@ -200,6 +206,9 @@ class Viewer:
     def wanted(self):
         """Pages worth having in the terminal, most useful first: (page, rough)."""
         near = [(self.page + self.heading, False), (self.page - self.heading, False)]
+        if self.in_contents:                          # the page of the selected heading, once the cursor rests
+            heading = self.contents.target()
+            return [(heading.page, False)] if heading and not self.moving() else []
         if not self.ahead:
             return near
         far = [(self.page + self.heading * i, True) for i in range(1, AHEAD + 1)]
@@ -344,10 +353,23 @@ class Viewer:
             text = f"{self.input[0]}{self.input[1]}{statusline.CURSOR}"
         elif self.hints is not None:
             mode, text = "LINK", f"type a label: {self.hints}{statusline.CURSOR}"
+        elif self.in_contents:
+            typed = self.contents.filter
+            mode, text = "CONTENTS", "" if typed is None else f"/{typed}{statusline.CURSOR}"
         else:
-            mode, text = "NORMAL", self.count or self.msg or "? help"
-        return statusline.Status(mode, text, self.page, self.doc.pages,
-                                 self.zoom, self.fit_width, self.dark, statusline.is_dark(self.bg), self.url)
+            mode, text = "NORMAL", self.count or self.msg
+        here = self.section()
+        section = "Enter go  h/l fold  / filter  q close" if self.in_contents else \
+            self.doc.outline()[here].title if here is not None else "? help"
+        return statusline.Status(mode, text, self.page, self.doc.pages, self.zoom, self.fit_width, self.dark,
+                                 statusline.is_dark(self.bg), section, self.url)
+
+    def section(self):
+        """Index of the section being read, or None."""
+        outline = self.doc.outline()
+        if self.picked in outline and self.picked.page == self.page:
+            return outline.index(self.picked)         # not another one that starts on the same page
+        return toc.current(outline, self.page)
 
     def title(self):
         """Like `nvim README.md`: the program and the file without its folders. The page is on the bottom line."""
@@ -373,6 +395,9 @@ class Viewer:
         if self.title() != self.shown_title:
             self.shown_title = self.title()
             self.write(term.title(self.shown_title))
+        if self.in_contents:
+            self.draw_contents()
+            return
         lay = self.layout()
         draft = self.moving() and (self.quick or bool(self.ready(lay, rough=True)))
         self.trace.lap()
@@ -391,6 +416,9 @@ class Viewer:
             self.held.clear()
             self.screen, self.shown, known = screen, None, None
             self.linked = []
+        elif self.rows is not None:
+            out += [term.move(row, 1) + term.CLEAR_LINE for row in range(1, lay.rows + 1)]
+        self.rows = None
         out.append(self.link_cells(self.web_links(lay) if png and not self.drafted else []))
         if png:
             out += [term.move(lay.row0, lay.col0), self.show(png, lay)]
@@ -401,6 +429,24 @@ class Viewer:
         self.active_at = self.clock()
         self.trace.log("draft" if self.drafted else "place" if known else "send", self.page, render_ms=render_ms,
                        kB=sum(len(o) for o in out) / 1000, write_ms=self.trace.lap())
+
+    def draw_contents(self):
+        """The table of contents in place of the page. The terminal keeps the page's image, so closing is instant."""
+        cols, lines = self.term_size()
+        height = max(1, lines - 1)
+        out = [term.SYNC_BEGIN]
+        if self.rows is None:
+            held = self.held.get(self.shown)
+            out.append(term.unplace(held.id) if held else term.DELETE_IMAGES)
+            self.shown, self.linked, self.drafted, self.late = None, [], False, False
+        rows = self.contents.lines(cols, height, self.section(), statusline.is_dark(self.bg))
+        before = self.rows if self.rows and self.rows[0] == (cols, height) else [None] * (height + 1)
+        out += [term.move(n, 1) + row.encode() + term.CLEAR_LINE
+                for n, row in enumerate(rows, 1) if row != before[n]]
+        self.rows = [(cols, height), *rows]
+        out += [term.move(lines, 1), statusline.render(self.status(), cols).encode(), term.SYNC_END]
+        self.write(b"".join(out))
+        self.active_at = self.clock()
 
     def slack(self, lay):
         """How far beside a link a click may land, in page points: half a cell."""
@@ -501,6 +547,31 @@ class Viewer:
                 self.hints, self.msg = None, f"no link {typed}"
         return True
 
+    def open_contents(self):
+        if not self.doc.outline():
+            self.msg = "this file has no table of contents"
+            return
+        self.contents = self.contents or toc.Contents(self.doc.outline())
+        self.contents.open(self.section(), max(1, self.term_size()[1] - 1))
+        self.in_contents = True
+
+    def contents_key(self, k, mouse):
+        """A key or a mouse event while the table of contents is on screen."""
+        height = max(1, self.term_size()[1] - 1)
+        if mouse and mouse.button in (64, 65):
+            k = toc.UP[1] if mouse.button == 64 else toc.DOWN[1]
+        if mouse and k not in (toc.UP[1], toc.DOWN[1]):
+            released = mouse.button == 0 and not mouse.press and mouse.row <= height
+            went = self.contents.click(mouse.row) if released else None
+        else:
+            went = self.contents.key(k, height)
+        if went == "close":
+            self.in_contents = False
+        elif went:
+            self.in_contents, self.picked = False, went
+            self.jump(went.page, self.doc.heading_top(went))
+        return True
+
     def find(self, start):
         if not self.query:
             return
@@ -516,6 +587,10 @@ class Viewer:
         self.cache.clear()
         self.page = max(1, min(self.page, self.doc.pages))
         self.msg = "reloaded"
+        self.contents = None                          # it may have changed
+        if self.in_contents:
+            self.in_contents = False
+            self.open_contents()
         self.screen, self.force_draw = None, True     # from scratch: also the way out of a garbled screen
 
     def command(self, text):
@@ -531,6 +606,8 @@ class Viewer:
             self.pager(__doc__)
         elif text in ("f", "file"):
             self.msg = self.file_info()
+        elif text == "toc":
+            self.open_contents()
         elif text in ("noh", "nohlsearch"):
             self.query = ""
         elif text:
@@ -560,6 +637,8 @@ class Viewer:
             return self.typing(k)
         self.msg, self.url = "", ""
         mouse = term.parse_mouse(k)
+        if self.in_contents:
+            return self.contents_key(k, mouse)
         if mouse:
             if mouse.button in (64, 65):
                 k = "k" if mouse.button == 64 else "j"     # wheel
@@ -586,6 +665,8 @@ class Viewer:
                 self.hints = ""
             else:
                 self.msg = "no links on this page"
+        elif k == "c":
+            self.open_contents()
         elif k == "\x07":
             self.msg = self.file_info()
         elif k == "\x0f":
@@ -676,7 +757,7 @@ class Viewer:
 
     def state(self):
         return (self.page, self.zoom, self.ox, self.oy, self.fit_width, self.dark, self.doc.mtime,
-                self.query, self.hints is not None)
+                self.query, self.hints is not None, self.in_contents and self.contents.state())
 
     def handle(self, keys, events=()):
         """Process one batch of input. Returns 'quit', 'draw', 'status', or None."""
