@@ -64,9 +64,11 @@ def test_title_is_one_clean_sequence():
 
 
 def test_parse_mouse():
-    assert term.parse_mouse("\x1b[<0;43;15M") == term.Mouse(0, 43, 15, True)
-    assert term.parse_mouse("\x1b[<0;43;15m") == term.Mouse(0, 43, 15, False)
+    assert term.parse_mouse("\x1b[<0;43;15M") == term.Mouse(0, 43, 15, True, 42.5, 14.5)
+    assert term.parse_mouse("\x1b[<0;43;15m") == term.Mouse(0, 43, 15, False, 42.5, 14.5)
     assert term.parse_mouse("\x1b[<65;1;1M").button == 65
+    assert term.parse_mouse("\x1b[<0;909;609M", cell=(40, 20)) == term.Mouse(0, 46, 16, True, 45.45, 15.225)
+    assert term.parse_mouse("\x1b[<0;0;0M", cell=(40, 20)) == term.Mouse(0, 1, 1, True, 0, 0)
     assert term.parse_mouse("a") is None and term.parse_mouse("\x1b[A") is None
 
 
@@ -141,3 +143,10 @@ def test_a_url_cannot_break_out_of_its_hyperlink():
     url = "https://a.b/x?q=1&r=[2]#%20~"
     assert term.hyperlink(url, " ") == f"\x1b]8;;{url}\x1b\\ \x1b]8;;\x1b\\"
     assert term.hyperlink("https://a.b/\x1b\\\x07 é", " ").startswith("\x1b]8;;https://a.b/%1B\\%07%20%C3%A9\x1b\\")
+
+
+def test_pixel_mouse_reply():
+    inp = term.Input()
+    for answer, able in (("0", False), ("1", True), ("2", True), ("3", True), ("4", False)):
+        assert inp.feed(f"a\x1b[?1016;{answer}$yb") == (["a", "b"], [("pixels", able)])
+    assert inp.feed("\x1b[?1016;2$") == ([], []) and inp.feed("y") == ([], [("pixels", True)])      # in two reads

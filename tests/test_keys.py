@@ -5,7 +5,7 @@ import re
 import pdfgen
 import pytest
 
-from pdfview import term, viewer
+from pdfview import synctex, term, viewer
 from pdfview.document import Document
 from pdfview.synctex import Place
 from pdfview.viewer import Viewer
@@ -769,3 +769,62 @@ def test_place_the_file_does_not_have(f):
 
 def test_place_on_a_rotated_page_has_no_mark(f):
     assert ask(f, 3) == "draw" and f.v.page == 3 and f.v.mark is None
+
+
+# --- double-click: the source of a spot --------------------------------------------
+@pytest.fixture
+def opened(monkeypatch):
+    """What was looked up and opened, instead of asking TeX and starting an editor."""
+    calls = []
+    monkeypatch.setattr(synctex, "backward", lambda pdf, *at: calls.append(at) or ("/src/main.tex", 12))
+    monkeypatch.setattr(synctex, "open_editor", lambda *at: calls.append(at))
+    return calls
+
+
+def test_double_click_opens_the_source(f, opened):
+    f.keys(*click(80, 30))
+    assert opened == [] and f.v.msg == ""
+    f.keys(*click(80, 30))
+    assert opened == [(1, pytest.approx(495), pytest.approx(590)), ("/src/main.tex", 12)]      # 10 points per column
+    assert f.v.msg == "main.tex:12" and f.v.page == 1
+    f.keys(*click(80, 30))
+    assert len(opened) == 2                           # a third click starts over
+
+
+def test_clicks_that_are_no_double_click(f, opened):
+    f.keys(*click(80, 30))
+    f.now += 1
+    f.keys(*click(80, 30), *click(60, 30))            # too late, then too far away
+    f.keys("n", *click(5, 5), *click(5, 5))           # beside the page
+    assert opened == []
+
+
+def test_double_click_on_a_link_only_follows_it(f, opened):
+    f.keys(*click(43, 15), *click(43, 15))            # the second click lands on page 4
+    assert f.v.page == 4 and opened == []
+
+
+def test_double_click_in_pixels(f, opened):
+    f.v.apply([("cell", (40, 20)), ("pixels", True)])
+    assert term.PIXELS_ON in f.written()
+    f.v.draw()
+    f.keys("2", "g", *click(1403, 812), *click(1405, 811))
+    at = opened[0]
+    assert at[0] == 2 and at[1:] == pytest.approx((402.5, 405.5), abs=0.1)      # 2 pixels per point, page from x 600
+    f.keys("g", *click(850, 590))                     # links work in pixels too
+    assert f.v.page == 4
+    f.out.clear()
+    f.keys("t")
+    assert term.PIXELS_ON in f.written()              # on again after the pager
+
+
+def test_double_click_says_what_is_wrong(f, monkeypatch):
+    def fail(*args):
+        raise ValueError("no source line for this spot")
+    monkeypatch.setattr(synctex, "backward", fail)
+    f.keys(*click(80, 30), *click(80, 30))
+    assert f.v.msg == "no source line for this spot"
+    f.keys("3", "g")
+    f.v.draw()
+    f.keys(*click(60, 20), *click(60, 20))
+    assert "rotated page" in f.v.msg

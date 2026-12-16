@@ -19,7 +19,9 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
 - **Search** with highlighted matches; `n` and `N` step through them.
 - **Dark pages** in the colors of your terminal.
 - **Live reload** when the file changes, for example after a LaTeX build.
-- **LaTeX forward search.** From a line in your editor to its place in the PDF, highlighted.
+- **LaTeX, both ways.** From a line in your editor to its place in the PDF, highlighted, and
+  with a double-click from the PDF to the source line.
+  [Setup for vimtex and other editors](#latex-forward-and-backward-search).
 - Zoom, fit to width, and the page's text in `less` to select and copy.
 - Vim-like keys and a bottom line like Neovim's lualine.
 
@@ -66,6 +68,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `h` `j` `k` `l`, mouse wheel | pan; `j`/`k` turn the page at the edge |
 | click | follow a link |
 | Cmd-click | open a web link in the browser |
+| double-click | open the LaTeX source of this spot in the editor |
 | `f` | label the links on the page, then type a label |
 | `c` | table of contents (also `:toc`) |
 | `Ctrl-o`, `Tab` | back, forward after a jump |
@@ -91,31 +94,82 @@ that section.
 
 The bottom line uses Herdr's graphite or paper colors, whichever fits the pane's background.
 
-## LaTeX: from the source to the page
+## LaTeX: forward and backward search
 
-With [vimtex](https://github.com/lervag/vimtex), `:VimtexView` (`\lv`) shows the line under
-the cursor in the pdfview that has the PDF open. In Neovim's `init.lua`:
+- **Forward:** from the line under the cursor in your editor to its place in the PDF, highlighted.
+- **Backward:** double-click in the PDF, and your editor jumps to the line that made that text.
 
-```lua
-vim.g.vimtex_view_method = 'general'
-vim.g.vimtex_view_general_viewer = 'pdfview'
-vim.g.vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
-```
+Both use SyncTeX. You need the `synctex` command, which comes with TeX Live and MacTeX, and
+the editor and pdfview must run on the same machine.
 
-Open the PDF in a pane next to the editor first: pdfview cannot open one by itself. `Ctrl-o`
-goes back to where you were, `:noh` removes the highlight. When something is missing, Neovim
-shows why.
+### Neovim with vimtex
 
-Any other editor can run the same command:
+1. Make pdfview the viewer of [vimtex](https://github.com/lervag/vimtex), in `init.lua`:
+
+   ```lua
+   vim.g.vimtex_view_method = 'general'
+   vim.g.vimtex_view_general_viewer = 'pdfview'
+   vim.g.vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
+   ```
+
+   or in `init.vim`:
+
+   ```vim
+   let g:vimtex_view_method = 'general'
+   let g:vimtex_view_general_viewer = 'pdfview'
+   let g:vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
+   ```
+
+   With lazy.nvim, put these lines in vimtex's `init` function and set `lazy = false`.
+   Backward search does not work when vimtex is loaded lazily.
+
+2. Open the paper in Neovim and compile it with `\ll`. vimtex turns SyncTeX on by itself.
+3. Open the PDF in a pane next to it: `pdfview main.pdf`. pdfview cannot open a pane by itself.
+4. **Forward:** `\lv` in Neovim. In pdfview, `Ctrl-o` goes back to where you were and `:noh`
+   removes the highlight.
+5. **Backward:** double-click a word in pdfview. This needs no setup: vimtex finds the Neovim
+   that has the paper open, also when the line is in an `\input` file. You switch to its pane
+   yourself.
+
+`\` stands for your local leader key, if you set another one.
+
+With Vim instead of Neovim, forward search is the same. For backward search, set
+`PDFVIEW_EDITOR` (below) to the `vim` command in `:help vimtex-synctex-inverse-search`.
+
+### Other editors
+
+Forward: let the editor run this command, with the line and column of the cursor (0 if it does
+not know the column). It talks to the pdfview that has the PDF open.
 
 ```sh
 pdfview --synctex-forward LINE:COLUMN:FILE.tex FILE.pdf
 ```
 
-It needs the `synctex` command, which TeX Live has, and a PDF compiled with `-synctex=1`,
-which vimtex does by default. The editor and pdfview must run on the same machine. On
-`pdflscape` pages you get the page without a highlight, because SyncTeX does not know
-that the text is turned. A source line on which TeX ended a page may show that page's footer.
+Backward: `PDFVIEW_EDITOR` is the command that a double-click runs, with `%l` for the line and
+`%f` for the file. Set it where you start pdfview, for example for VS Code:
+
+```sh
+export PDFVIEW_EDITOR='code --goto %f:%l'
+```
+
+Compile with `-synctex=1`, for example `latexmk -pdf -synctex=1 main.tex`.
+
+### When it does not work
+
+Messages about forward search appear in Neovim, or on stderr. Those about backward search
+appear on pdfview's bottom line.
+
+| You see | What to do |
+|---|---|
+| `no main.synctex.gz yet` | Compile again: the PDF was made without SyncTeX, or the file was deleted. |
+| `main.pdf is not open in pdfview` | Open it in a pane, from the folder where vimtex writes it. |
+| `main.tex:12 is not in the PDF` | The line makes no text, for example in the preamble. |
+| `... does not exist: compile again` | The paper was moved after it was compiled. |
+| The bottom line shows `main.tex:12`, but the editor stays | No Neovim has the paper open, or vimtex is loaded lazily. |
+
+Two limits come from SyncTeX. On `pdflscape` pages, forward search shows the page without a
+highlight and backward search finds nothing. For a source line on which TeX ended a page,
+forward search may highlight that page's footer.
 
 ## Known limits
 

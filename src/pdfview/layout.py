@@ -40,7 +40,11 @@ class Layout:
 
     def cell_to_page(self, col, row, page_w, page_h):
         """Center of a screen cell (1-based) as a point on the page, or None outside the page box."""
-        u, v = (col - self.col0 + 0.5) / self.box_cols, (row - self.row0 + 0.5) / self.box_rows
+        return self.to_page(col - 0.5, row - 0.5, page_w, page_h)
+
+    def to_page(self, x, y, page_w, page_h):
+        """A place in the pane, in cells from its top left corner, as a point on the page, or None outside it."""
+        u, v = (x - self.col0 + 1) / self.box_cols, (y - self.row0 + 1) / self.box_rows
         if not (0 <= u <= 1 and 0 <= v <= 1):
             return None
         return ((self.ox + u * self.view_w / self.full_w) * page_w,

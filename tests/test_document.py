@@ -303,3 +303,10 @@ def test_highlight_outside_the_shown_part_is_skipped(sample):
     doc = Document(sample)
     top = (0, 0, 600, 100)
     assert doc.render(2, 1.0, top, mark=(100, 400, 300, 420)) == doc.render(2, 1.0, top)
+
+
+def test_view_to_typeset(sample):
+    doc = Document(sample)
+    for x, y in ((0, 0), (123.4, 567.8), (600, 800)):
+        assert doc.view_to_typeset(1, x, y) == pytest.approx((x, y), abs=0.01)
+    assert doc.view_to_typeset(3, 10, 10) is None                                 # rotated

@@ -16,11 +16,13 @@ from urllib.parse import quote
 
 ENTER = b"\x1b[?1049h\x1b[?25l\x1b[?2031h"        # alternate screen, hide cursor, theme-change reports
 LEAVE = b"\x1b[?2031l\x1b[m\x1b[?25h\x1b[?1049l"
-MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h\x1b[?1006h", b"\x1b[?1006l\x1b[?1000l"
+MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h\x1b[?1006h", b"\x1b[?1016l\x1b[?1006l\x1b[?1000l"
+PIXELS_ON = b"\x1b[?1016h"        # mouse positions in pixels instead of cells
 FOCUS_ON, FOCUS_OFF = b"\x1b[?1004h", b"\x1b[?1004l"
 SHOW_CURSOR, HIDE_CURSOR = b"\x1b[?25h", b"\x1b[?25l"
 SYNC_BEGIN, SYNC_END = b"\x1b[?2026h", b"\x1b[?2026l"
 QUERY_CELL = b"\x1b[16t"
+QUERY_PIXELS = b"\x1b[?1016$p"    # can it do PIXELS_ON?
 QUERY_COLORS = b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\"
 DELETE_IMAGES = b"\x1b_Ga=d,d=A,q=2\x1b\\"
 CLEAR = b"\x1b[m\x1b[2J"
@@ -32,11 +34,12 @@ _REPLY = re.compile(r"\x1b\[6;(\d+);(\d+)t"                                     
                     r"|\x1b\]1([01]);rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)(?:\x1b\\|\x07)"   # fg, bg
                     r"|\x1b\[\?997;([12])n"                                              # theme changed
                     r"|\x1b\[([IO])"                                                     # focus in, out
+                    r"|\x1b\[\?1016;(\d)\$y"                                            # mouse positions in pixels
                     r"|\x1b_G[^;\x1b]*?i=(\d+)[^;\x1b]*;([^\x1b]*)\x1b\\")                 # about an image
 _KEY = re.compile(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[0-9;]*[A-Za-z~]|.", re.DOTALL)
 _MOUSE = re.compile(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
 # An escape sequence cut off by the end of a read: hold it until the rest arrives.
-_PARTIAL = re.compile(r"\x1b(?:\[[<?0-9;]*|\][^\x07\x1b]*\x1b?|_[^\x1b]*\x1b?)?$")
+_PARTIAL = re.compile(r"\x1b(?:\[[<?0-9;]*\$?|\][^\x07\x1b]*\x1b?|_[^\x1b]*\x1b?)?$")
 
 
 TITLE_PUSH, TITLE_POP = b"\x1b[22;2t", b"\x1b[23;2t"     # save and restore the title, where supported
@@ -122,11 +125,20 @@ class Mouse:
     col: int               # 1-based cell
     row: int
     press: bool            # False on release
+    x: float               # the same place in cells from the top left corner of the pane, as exact as it is known
+    y: float
 
 
-def parse_mouse(key):
+def parse_mouse(key, cell=None):
+    """The mouse event in a key, or None. cell: (height, width) in pixels when PIXELS_ON is in effect."""
     m = _MOUSE.fullmatch(key)
-    return Mouse(int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4) == "M") if m else None
+    if not m:
+        return None
+    button, a, b, press = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4) == "M"
+    if cell:
+        x, y = a / cell[1], b / cell[0]
+        return Mouse(button, int(x) + 1, int(y) + 1, press, x, y)
+    return Mouse(button, a, b, press, a - 0.5, b - 0.5)
 
 
 def _color(parts):
@@ -137,7 +149,7 @@ class Input:
     """Turns what the terminal sends into key presses and reply events.
 
     Events: ("cell", (height, width)), ("fg", rgb), ("bg", rgb), ("theme", None),
-    ("focus", True or False), ("receipt", number), ("lost", image id).
+    ("focus", True or False), ("pixels", True or False), ("receipt", number), ("lost", image id).
     A sequence split across two reads is held back; flush() releases what is
     held, for when nothing more arrives (a lone Escape key looks like a start).
     """
@@ -160,10 +172,12 @@ class Input:
                 events.append(("theme", None))
             elif m.group(8):
                 events.append(("focus", m.group(8) == "I"))
-            elif int(m.group(9)) >= RECEIPT:
-                events.append(("receipt", int(m.group(9)) - RECEIPT))
-            elif m.group(10) != "OK":
-                events.append(("lost", int(m.group(9))))
+            elif m.group(9):
+                events.append(("pixels", m.group(9) in "123"))      # 0: never heard of it, 4: always off
+            elif int(m.group(10)) >= RECEIPT:
+                events.append(("receipt", int(m.group(10)) - RECEIPT))
+            elif m.group(11) != "OK":
+                events.append(("lost", int(m.group(10))))
         return _KEY.findall(_REPLY.sub("", text)), events
 
     def flush(self):
