@@ -5,6 +5,7 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 
 ## Unreleased
 
+- LaTeX forward search: `pdfview --synctex-forward LINE:COLUMN:FILE.tex FILE.pdf` shows a source line in the viewer that has the PDF open, and highlights it. The README has the setup for Neovim with vimtex.
 - Memory no longer grows with every page visited: a long scanned document could take several gigabytes.
 
 ## 0.2.1 (2026-12-16)

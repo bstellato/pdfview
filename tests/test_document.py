@@ -5,6 +5,7 @@ import time
 
 import pytest
 from conftest import BOX_VIEW, decode
+from PIL import ImageChops
 
 from pdfview.document import OPEN_PAGES, Document, Heading, hint_labels, png_encode, readable
 
@@ -271,3 +272,17 @@ def test_outline_titles_are_one_clean_line(tmp_path):
     (heading,) = doc.outline()
     assert heading.title == "A [2J title on two lines" and doc.heading_top(heading) == pytest.approx(0.25)
     assert doc.heading_top(Heading(1, "x", None)) is None and doc.outline() is doc.outline()
+
+
+def test_typeset_to_view(sample):
+    doc = Document(sample)
+    assert doc.typeset_to_view(1, (100, 200, 300, 212)) == pytest.approx((100, 200, 300, 212), abs=0.01)
+    assert doc.typeset_to_view(1, (-50, 700, 900, 1000)) == pytest.approx((0, 700, 600, 800), abs=0.01)      # cut
+    assert doc.typeset_to_view(1, (100, -90, 300, -10)) is None                   # off the page
+    assert doc.typeset_to_view(3, (100, 200, 300, 212)) is None                   # rotated: the box cannot be trusted
+
+
+def test_mark_is_drawn_where_it_belongs(sample):
+    doc = Document(sample)
+    plain, marked = decode(doc.render(2, 1.0, FULL)), decode(doc.render(2, 1.0, FULL, mark=(100, 400, 300, 420)))
+    assert ImageChops.difference(plain, marked).getbbox() == (100, 400, 301, 421)

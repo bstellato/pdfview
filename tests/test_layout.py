@@ -107,3 +107,11 @@ def test_tiny_panes_do_not_break(cols, lines):
 def test_clamp_zoom():
     assert layout.clamp_zoom(0.01) == layout.ZOOM_MIN and layout.clamp_zoom(99) == layout.ZOOM_MAX
     assert layout.clamp_zoom(1.5) == 1.5
+
+
+def test_reveal():
+    assert layout.reveal(0.5, 0.3, 0.4) == 0.3                        # in view: stay
+    assert layout.reveal(0.69, 0.3, 0.4) == pytest.approx(0.69 - 0.4 / 3)      # at the lower edge
+    assert layout.reveal(0.1, 0.3, 0.4) == 0.0                        # above: the page starts here
+    assert layout.reveal(0.9, 0.0, 0.3, margin=0.1) == pytest.approx(0.87)
+    assert layout.reveal(0.5, None, 0.3) == pytest.approx(0.4)        # another page: no pan to keep

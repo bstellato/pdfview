@@ -1,4 +1,5 @@
 """The viewer as a state machine: keys in, state and written bytes out. No terminal."""
+import os
 import re
 
 import pdfgen
@@ -6,6 +7,7 @@ import pytest
 
 from pdfview import term, viewer
 from pdfview.document import Document
+from pdfview.synctex import Place
 from pdfview.viewer import Viewer
 
 
@@ -640,3 +642,70 @@ def test_contents_redraw_after_a_resize(f):
     f.out.clear()
     f.v.draw()
     assert term.CLEAR in f.written() and b"\x1b_Ga=T" in f.written()
+
+
+# --- forward search from an editor ------------------------------------------------
+def ask(fake, page, box=(72, 400, 500, 412), source="main.tex:12"):
+    return fake.v.handle([], [("place", Place(page, box, source))])
+
+
+def test_place_shows_the_page_with_the_line_marked(f):
+    assert ask(f, 4) == "draw" and f.v.page == 4 and f.v.mark[0] == 4
+    assert "main.tex:12" in f.v.status().text
+    assert f.v.mark[1] == pytest.approx((72, 400, 500, 412), abs=0.01)
+    here = f.v.view(f.v.layout(), 1.0)
+    f.keys("\x0f")
+    assert f.v.page == 1 and f.v.view(f.v.layout(), 1.0)[-2] is None      # other pages carry no mark
+    f.keys("\t")
+    assert f.v.view(f.v.layout(), 1.0) == here                            # and it is still there
+
+
+def test_place_on_this_page_is_drawn_again(f):
+    assert ask(f, 1) == "draw" and f.v.page == 1 and f.v.back == []
+    assert ask(f, 1) == "draw"
+
+
+def test_place_scrolls_only_when_the_line_is_out_of_view(f):
+    f.keys("+", "+", "+", "+")                        # 2.4 times: 41% of the page's height shows
+    ask(f, 2, (72, 600, 300, 612))
+    lay = f.v.layout()
+    assert lay.oy < 600 / 800 < lay.oy + lay.view_h / lay.full_h
+    before = f.v.oy
+    ask(f, 2, (72, 620, 300, 632))
+    assert f.v.oy == before
+    ask(f, 2, (72, 100, 300, 112))
+    assert f.v.oy == 0.0
+
+
+def test_place_closes_what_is_in_the_way(f):
+    for keys in (["c"], ["f"], [":", "1"], ["/", "x"], ["4"]):
+        f.keys("g", *keys)
+        ask(f, 2)
+        assert f.v.page == 2 and f.v.status().mode == "NORMAL" and "main.tex" in f.v.status().text, keys
+        f.keys("\x1b")
+
+
+def test_noh_and_reload_remove_the_mark(f):
+    for keys in (":noh\r", "r"):
+        ask(f, 1)
+        assert f.v.mark and f.keys(*keys) == "draw" and f.v.mark is None
+
+
+def test_place_in_a_file_compiled_just_now(tmp_path, sample):
+    path = tmp_path / "doc.pdf"
+    path.write_bytes(pdfgen.build([dict(text=[(72, 100, 20, "one page")])]))
+    fake = Fake(Document(str(path)))
+    fake.v.draw()
+    with open(sample, "rb") as new:
+        path.write_bytes(new.read())
+    os.utime(path, (1, 1))
+    assert ask(fake, 4) == "draw" and fake.v.page == 4 and fake.v.mark      # did not wait for the next look at the file
+
+
+def test_place_the_file_does_not_have(f):
+    ask(f, 9)
+    assert f.v.page == 1 and f.v.mark is None and "page 9" in f.v.status().text
+
+
+def test_place_on_a_rotated_page_has_no_mark(f):
+    assert ask(f, 3) == "draw" and f.v.page == 3 and f.v.mark is None

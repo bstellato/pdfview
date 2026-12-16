@@ -1,6 +1,9 @@
 import io
+import os
 import pathlib
+import shutil
 import sys
+import tempfile
 
 import pytest
 from PIL import Image
@@ -37,6 +40,33 @@ def sample(tmp_path_factory):
     path = tmp_path_factory.mktemp("pdf") / "sample.pdf"
     path.write_bytes(sample_bytes())
     return str(path)
+
+
+@pytest.fixture(autouse=True)
+def state(monkeypatch):
+    """A state folder of its own for every test, so none reaches a viewer the developer has open.
+
+    Directly in /tmp: a socket's path may have only about 100 characters, and pytest's folders are long."""
+    path = tempfile.mkdtemp(prefix="pdfview-", dir="/tmp")
+    monkeypatch.setenv("XDG_STATE_HOME", path)
+    monkeypatch.delenv("NVIM", raising=False)
+    yield path
+    shutil.rmtree(path)
+
+
+@pytest.fixture
+def synctex_command(tmp_path, monkeypatch):
+    """Put a `synctex` on the PATH that prints the given text. Returns a function (text) -> file with its arguments."""
+    def install(text):
+        folder = tmp_path / "bin"
+        folder.mkdir(exist_ok=True)
+        (folder / "answer").write_text(text)
+        script = folder / "synctex"
+        script.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{folder}/args"\ncat "{folder}/answer"\n')
+        script.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+        return folder / "args"
+    return install
 
 
 @pytest.fixture

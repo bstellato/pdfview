@@ -191,6 +191,21 @@ Goal: `brew install pdfview` works on a Mac with nothing else set up.
 - [ ] Decide whether to publish on PyPI too. The names `pdfview` on PyPI and in
   Homebrew were both free on 2026-12-15.
 
+## 6. SyncTeX
+
+Issue #21: forward and backward search with Neovim and vimtex.
+
+- [x] **Forward search.** `--synctex-forward` asks TeX's `synctex` for the place and sends
+  it to the running viewer through a Unix socket (`remote.py`). No plugin: vimtex's "general"
+  viewer runs the command. On a 50-page paper, 0.2 s from `:VimtexView` to the new page.
+  - `synctex` lists more than the line: boxes up to the whole page, and the footer when the
+    page ended there. The highlight starts from the best match and grows over the lines that touch it.
+  - Left: about 2% of the source lines in that paper end a page, and for those the best
+    match is the footer.
+- [ ] **Backward search.** A double-click on the text opens its source line, through
+  `:VimtexInverseSearch` (it finds the right Neovim). Herdr reports clicks in pixels
+  (mode 1016, checked 2026-12-16), so the click can be exact instead of one cell.
+
 ## Later, not planned yet
 
 - Text selection on the page.

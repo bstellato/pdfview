@@ -85,5 +85,15 @@ def compute(cols, lines, cell, page_size, zoom=1.0, fit_width=False, ox=0.0, oy=
                   max(0.0, min(ox, max_ox)), max(0.0, min(oy, max_oy)), max_ox, max_oy, cw, ch)
 
 
+def reveal(at, pan, shown, margin=1 / 3):
+    """The pan that brings a spot on the page into view, with some of the page before it.
+
+    at: the spot, pan: the pan now (None: any will do), shown: the visible part; all fractions of
+    the page. A spot that is well in view stays where it is."""
+    if pan is not None and pan <= at <= pan + 0.8 * shown:
+        return pan
+    return max(0.0, at - margin * shown)
+
+
 def clamp_zoom(zoom):
     return max(ZOOM_MIN, min(ZOOM_MAX, zoom))

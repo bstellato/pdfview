@@ -170,6 +170,19 @@ class Document:
         (xa, ya), (xb, yb) = self._to_view(n, left, bottom), self._to_view(n, right, top)
         return min(xa, xb), min(ya, yb), max(xa, xb), max(ya, yb)
 
+    def typeset_to_view(self, n, box):
+        """A box from SyncTeX (points from the top left of the paper) -> view space, cut to the page.
+
+        None when nothing of it is on the page, and for a rotated page: LaTeX turns the text there
+        (pdflscape) without SyncTeX knowing, so the box is somewhere else."""
+        if self.page(n).get_rotation():
+            return None
+        left, _, _, top = self.page(n).get_mediabox()
+        x0, y0, x1, y1 = self._rect_to_view(n, left + box[0], top - box[3], left + box[2], top - box[1])
+        w, h = self.size(n)
+        x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(w, x1), min(h, y1)
+        return (x0, y0, x1, y1) if x0 < x1 and y0 < y1 else None
+
     # --- links ----------------------------------------------------------------
     def links(self, n):
         if n not in self._links:
@@ -276,12 +289,13 @@ class Document:
         return None
 
     # --- rendering ------------------------------------------------------------
-    def render(self, n, scale, clip, colors=None, query="", hints=False, rough=False):
+    def render(self, n, scale, clip, colors=None, query="", hints=False, mark=None, rough=False):
         """PNG bytes of a page region.
 
         scale: pixels per point, one number or (across, down). clip: x0, y0, x1, y1 in view space.
         colors: (paper, ink) RGB tuples to recolor white and black, or None.
-        query: text whose matches are highlighted. hints: draw link labels. rough: few colors, few bytes.
+        query: text whose matches are highlighted. hints: draw link labels.
+        mark: one more rectangle (view space) to highlight, or None. rough: few colors, few bytes.
         """
         self.close_idle_pages()
         w, h = self.size(n)
@@ -300,6 +314,8 @@ class Document:
             return ((r[0] - x0) * sx, (r[1] - y0) * sy, (r[2] - x0) * sx, (r[3] - y0) * sy)
 
         marks = [(to_px(r), HIGHLIGHT, 0.4, None) for r in self.matches(n, query)]
+        if mark:
+            marks.append((to_px(mark), HIGHLIGHT, 0.25, None))
         if hints:
             links = self.links(n)
             marks += [(to_px(link.rect), LINK_TINT, 0.18, label)
