@@ -5,6 +5,7 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 
 ## Unreleased
 
+- The license is MIT now. Version 0.2.0 was released under AGPL-3.0-or-later.
 - Quitting after `t` (page text) brings back what the terminal showed before pdfview, as it already did otherwise.
 - Page text joins words hyphenated at a line end, and shows `�` instead of control codes like `^W` for symbols whose font does not name them.
 

@@ -132,7 +132,7 @@ The roadmap is in [PLAN.md](PLAN.md).
 
 ## License
 
-AGPL-3.0-or-later, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
 
 pdfview renders with [PDFium](https://pdfium.googlesource.com/pdfium/) through
 [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) and draws with

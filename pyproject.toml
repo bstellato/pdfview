@@ -3,7 +3,7 @@ name = "pdfview"
 version = "0.2.0"
 description = "PDF viewer for terminals that show kitty-graphics images, made for Herdr panes"
 readme = "README.md"
-license = "AGPL-3.0-or-later"
+license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Bartolomeo Stellato" }]
 requires-python = ">=3.11"
