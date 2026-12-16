@@ -121,7 +121,7 @@ def hyperlink(url, text):
 
 @dataclass(frozen=True)
 class Mouse:
-    button: int            # 0 left, 1 middle, 2 right, 64 wheel up, 65 wheel down
+    button: int            # 0 left, 1 middle, 2 right, wheel: 64 up, 65 down, 66 left, 67 right
     col: int               # 1-based cell
     row: int
     press: bool            # False on release

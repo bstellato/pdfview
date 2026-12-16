@@ -67,7 +67,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `+` `-` (or `i` `o`), `0` | zoom in, out, reset |
 | `w` | fit width / fit page |
 | `h` `j` `k` `l` | pan; `j`/`k` turn the page at the edge |
-| mouse wheel, trackpad | scroll three rows at a time, as in Neovim, and on to the next page |
+| mouse wheel, trackpad | scroll three rows at a time, as in Neovim, and on to the next page; sideways when the page is wider than the pane |
 | click | follow a link |
 | Cmd-click | open a web link in the browser |
 | double-click | open the LaTeX source of this spot in the editor |

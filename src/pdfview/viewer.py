@@ -52,7 +52,8 @@ from .document import hint_labels
 MAX_PNG = 2_500_000   # Herdr drops images somewhere between 3 and 8 MB
 MAX_PIXELS = 6_000_000
 ZOOM_STEP = 1.25
-WHEEL_ROWS = 3        # rows per wheel event, as in Neovim
+WHEEL_ROWS, WHEEL_COLUMNS = 3, 6      # per wheel event, as in Neovim
+SWIPE_SECONDS = 0.2   # wheel events closer together than this are one swipe, which goes one way
 CACHE_SIZE = 40
 HELD_BYTES = MAX_PNG  # images kept in the terminal, together: Herdr lost earlier ones after a large one
 HELD_SECONDS = 120    # do not count on older ones: the app may have reconnected, and they are not sent again
@@ -139,6 +140,7 @@ class Viewer:
         self.in_contents = False         # it is on screen instead of the page
         self.rows = None                 # what each line of it shows; None: the page is on screen
         self.picked = None               # the heading last jumped to
+        self.swipe = (None, 0.0)         # the last wheel event that counted: (sideways, time)
         self.pull = 0                    # rows the wheel went past the edge of the page: < 0 upwards
         self.hit = None                  # (page, index) of the match last gone to
         self.mark = None                 # (page, box) of the source line an editor asked for
@@ -564,13 +566,21 @@ class Viewer:
             self.msg = f"copied {link.uri}"
             self.write(term.clipboard(link.uri))
 
-    def wheel(self, way):
-        """One wheel event, down (1) or up (-1): a few rows.
+    def wheel(self, way, sideways=False):
+        """One wheel event, down or right (1), up or left (-1): a few rows or columns.
 
-        At the edge of the page, it takes a quarter of the pane to turn it: a swipe on a trackpad
+        No hand moves in a straight line: a swipe keeps the direction it started in. At the edge of the page, it takes a quarter of the pane to turn it: a swipe on a trackpad
         is many events, and would skip pages otherwise."""
         self.hints, self.count = None, ""
+        was_sideways, at = self.swipe
+        if sideways != was_sideways and self.clock() - at < SWIPE_SECONDS:
+            return
+        self.swipe = sideways, self.clock()
         lay = self.layout()
+        if sideways:
+            self.ox += way * WHEEL_COLUMNS * lay.cell_w / lay.full_w
+            self.layout()                             # clamp the pan
+            return
         if (self.oy < lay.max_oy - 1e-6) if way > 0 else (self.oy > 1e-6):
             self.pull = 0
             self.oy += way * WHEEL_ROWS * lay.cell_h / lay.full_h
@@ -738,8 +748,8 @@ class Viewer:
         if self.in_contents:
             return self.contents_key(k, mouse)
         if mouse:
-            if mouse.button in (64, 65):
-                self.wheel(-1 if mouse.button == 64 else 1)
+            if mouse.button in (64, 65, 66, 67):
+                self.wheel(1 if mouse.button % 2 else -1, sideways=mouse.button > 65)
             elif mouse.button == 0 and not mouse.press and self.hints is None:
                 self.click(mouse)                          # act on release of the left button
             return True

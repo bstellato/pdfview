@@ -5,7 +5,7 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 
 ## Unreleased
 
-- The mouse wheel and the trackpad scroll three rows at a time instead of a quarter of the page, and a swipe no longer skips pages.
+- The mouse wheel and the trackpad scroll three rows at a time instead of a quarter of the page, and a swipe no longer skips pages. They also scroll sideways when the page is wider than the pane.
 
 ## 0.3.1 (2026-12-16)
 

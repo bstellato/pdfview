@@ -162,6 +162,27 @@ def test_wheel_stops_at_both_ends(f):
     assert f.v.page == 5
 
 
+LEFT, RIGHT = "\x1b[<66;10;10M", "\x1b[<67;10;10M"
+
+
+def test_wheel_sideways(f):
+    f.keys(RIGHT)
+    assert (f.v.page, f.v.ox) == (1, 0)                # the whole width shows
+    f.keys("w", "+", "+", RIGHT, RIGHT, LEFT)
+    assert f.v.ox * f.v.layout().full_w == pytest.approx(6 * 10)      # six columns of 10 pixels
+    f.keys(*[RIGHT] * 50)
+    assert f.v.ox == pytest.approx(f.v.layout().max_ox) and (f.v.page, f.v.oy) == (1, 0)
+
+
+def test_a_swipe_keeps_its_direction(f):
+    f.keys("w", "+", "+", DOWN, RIGHT, DOWN, RIGHT)
+    assert f.v.ox == 0 and f.v.oy > 0
+    f.now += 1
+    oy = f.v.oy
+    f.keys(RIGHT, DOWN, RIGHT)
+    assert f.v.ox > 0 and f.v.oy == oy
+
+
 def test_wheel_puts_link_labels_away(f):
     f.keys("w", "f", DOWN)
     assert f.v.hints is None and f.v.oy > 0 and f.v.msg == ""
