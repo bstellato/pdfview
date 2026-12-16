@@ -19,6 +19,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 HINT_KEYS = "asdfghjklqwertyuiopzxcvbnm"
 HIGHLIGHT = (255, 217, 51)
 LINK_TINT = (89, 153, 255)
+OPEN_PAGES = 3               # PDFium keeps the decoded images of an open page: 25 MB for one color scan
 _HYPHEN = re.compile(r"(?<=[^\W\d_])\x02(?=[^\W\d_])")      # how PDFium reports a word hyphenated at a line end
 _NAMELESS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")   # symbols whose font does not say what they are
 
@@ -114,7 +115,8 @@ class Document:
             raise ValueError(f"{self.path} has no pages")
         self.close()
         self.pdf, self.pages, self.mtime = pdf, len(pdf), mtime
-        self._pages, self._text, self._links, self._outline = {}, {}, {}, None
+        self._pages, self._text = {}, {}               # open in PDFium, the one used last at the end
+        self._sizes, self._links, self._outline = {}, {}, None
 
     def close(self):
         if self.pdf is not None:
@@ -132,9 +134,15 @@ class Document:
 
     # --- pages and geometry -------------------------------------------------
     def page(self, n):
-        if n not in self._pages:
-            self._pages[n] = self.pdf[n - 1]
+        self._pages[n] = self._pages.pop(n) if n in self._pages else self.pdf[n - 1]
         return self._pages[n]
+
+    def close_idle_pages(self):
+        """Close all pages but the last few used. Only for when no page is being read: PDFium's handles die with it."""
+        for n in list(self._pages)[:-OPEN_PAGES]:
+            if n in self._text:
+                self._text.pop(n).close()
+            self._pages.pop(n).close()
 
     def textpage(self, n):
         if n not in self._text:
@@ -143,7 +151,9 @@ class Document:
 
     def size(self, n):
         """Width and height of the page as displayed, in points."""
-        return self.page(n).get_size()
+        if n not in self._sizes:
+            self._sizes[n] = self.page(n).get_size()
+        return self._sizes[n]
 
     def _to_view(self, n, x, y):
         """Page space (PDFium) -> view space.
@@ -262,6 +272,7 @@ class Document:
             n = (start - 1 + k) % self.pages + 1
             if self.matches(n, query):
                 return n
+            self.close_idle_pages()
         return None
 
     # --- rendering ------------------------------------------------------------
@@ -272,6 +283,7 @@ class Document:
         colors: (paper, ink) RGB tuples to recolor white and black, or None.
         query: text whose matches are highlighted. hints: draw link labels. rough: few colors, few bytes.
         """
+        self.close_idle_pages()
         w, h = self.size(n)
         x0, y0 = max(0.0, clip[0]), max(0.0, clip[1])
         x1, y1 = min(w, clip[2]), min(h, clip[3])
