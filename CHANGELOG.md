@@ -3,7 +3,7 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
-## Unreleased
+## 0.2.1 (2026-12-16)
 
 - The license is MIT now. Version 0.2.0 was released under AGPL-3.0-or-later.
 - Quitting after `t` (page text) brings back what the terminal showed before pdfview, as it already did otherwise.
