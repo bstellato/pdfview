@@ -6,11 +6,13 @@
 # ///
 """The demo in the README: what is pressed, when, and what the caption says. See README.md here.
 
-  uv run demo/demo.py      writes demo/out/demo.gif and demo/out/sheet.png
+  uv run demo/demo.py      writes demo/out/demo.gif, demo/out/latex.gif, and demo/out/sheet.png
 """
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import recorder
@@ -20,7 +22,8 @@ from pdfview.document import Document
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
-BOOK, PAPER = OUT / "cvxbook.pdf", OUT / "osqp.pdf"
+BOOK, PAPER, VIMTEX = OUT / "cvxbook.pdf", OUT / "osqp.pdf", OUT / "vimtex"
+SPLIT = 47                   # columns for Neovim; pdfview gets the rest
 TYPING = 0.065               # seconds between the letters of a command
 
 
@@ -33,24 +36,36 @@ def press(keys, hold, every=0.08):
     return {"keys": keys, "hold": hold, "every": every}
 
 
+def place(doc, page, box, cols=recorder.COLS, **view):
+    """The middle of a box on a page, in cells from the top left corner of the pane."""
+    width, height = doc.size(page)
+    lay = layout.compute(cols, recorder.LINES, (recorder.CELL_H, recorder.CELL_W), (width, height), **view)
+    x, y = (box[0] + box[2]) / 2 / width, (box[1] + box[3]) / 2 / height
+    return (lay.col0 - 1 + (x - lay.ox) * lay.full_w / lay.view_w * lay.box_cols,
+            lay.row0 - 1 + (y - lay.oy) * lay.full_h / lay.view_h * lay.box_rows)
+
+
 def click(doc, page, text, pan, hold):
     """Point at the link with this text and click it. The page must be at fit-width, scrolled down by pan (0 to 1)."""
-    width, height = doc.size(page)
+    height = doc.size(page)[1]
     for link in doc.links(page):
         x0, y0, x1, y1 = link.rect
         if text in doc.textpage(page).get_text_bounded(x0, height - y1, x1, height - y0):
             break
     else:
         raise SystemExit(f"no link with the text {text!r} on page {page}")
-    lay = layout.compute(recorder.COLS, recorder.LINES, (recorder.CELL_H, recorder.CELL_W), (width, height),
-                         fit_width=True, oy=pan)
-    cells = lay.cells_near(link.rect, width, height)
-    col, row = min(cells, key=lambda c: link.distance(*lay.cell_to_page(*c, width, height))
-                   + abs(lay.cell_to_page(*c, width, height)[0] - (x0 + x1) / 2))
-    return [{"pointer": (col, row), "hold": 0.9},
-            {"press": True, "keys": [f"\x1b[<0;{col};{row}M"], "hold": 0.12},
-            {"press": False, "keys": [f"\x1b[<0;{col};{row}m"], "hold": hold},
-            {"pointer": None}]
+    return [{"pointer": place(doc, page, link.rect, fit_width=True, oy=pan), "hold": 0.9},
+            {"press": True, "hold": 0.12}, {"press": False, "hold": hold}, {"pointer": None}]
+
+
+def double_click(doc, page, text, hold):
+    """Point at a text in the right pane and double-click it. The whole page must show."""
+    found = doc.matches(page, text)
+    if not found:
+        raise SystemExit(f"no text {text!r} on page {page}")
+    at = place(doc, page, found[0][0], cols=recorder.COLS - SPLIT - 1)
+    return [{"pane": 1, "pointer": at, "hold": 1.0}, {"press": True, "hold": 0.09}, {"press": False, "hold": 0.09},
+            {"press": True, "hold": 0.09}, {"press": False, "hold": hold}]
 
 
 def storyboard(paper):
@@ -62,7 +77,7 @@ def storyboard(paper):
         say("scroll, also with the mouse wheel", "j", "k"), press("jj", 0.5, 0.45),
         say("dark page", "d"), press("d", 1.2), press("kk", 1.0, 0.4), press("d", 0.4),
         say("search", "/"), press("/", 0), press("Slater", 0.3, 0.09), press("\r", 1.4),
-        say("next match", "n"), press("n", 1.2),
+        say("next, previous match", "n", "N"), press("nnn", 0.8, 0.55), press("N", 1.1),
         say("fit the page", "w"), press("w", 0.5),
         say("zoom in, out", "+", "-"), press("+++", 0.7, 0.35), press("---", 0.4, 0.2),
         say("quit", "q"), press("q", 0.5),
@@ -84,23 +99,65 @@ def storyboard(paper):
     ]
 
 
+def latex_setup():
+    return [{"pane": 0, **press("nvim main.tex\r", 2.5, 0.01)}]
+
+
+def latex_storyboard(note):
+    """Neovim on the left, pdfview on the right."""
+    return [
+        say("LaTeX: open the PDF next to Neovim"),
+        {"pane": 1, **press("pdfview main.pdf", 0.3, TYPING)}, press("\r", 1.6),
+        say("from the source to the page, with vimtex", "\\", "l", "v"),
+        {"pane": 0, **press("}}}}}}}}jj", 0.5, 0.16)}, press("\\lv", 2.2, 0.1),
+        press("{{{{j", 0.5, 0.2), press("\\lv", 2.2, 0.1),
+        say("from the page to the source", "double-click"),
+        *double_click(note, 1, "differentiable", 2.0), {"pointer": None, **press("n", 0.9)},
+        *double_click(note, 2, "convexity", 2.2), {"pointer": None},
+    ]
+
+
+def compile_note(home):
+    """The example paper, with its PDF and SyncTeX file, and the config of the Neovim that shows it."""
+    folder, config = home / "note", home / ".config" / "nvim"
+    for source, target in (("main.tex", folder), ("init.lua", config)):
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copy(HERE / "latex" / source, target)
+    subprocess.run(["latexmk", "-pdf", "-synctex=1", "-interaction=nonstopmode", "-silent", "main.tex"],
+                   cwd=folder, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return Document(str(folder / "main.pdf"))
+
+
 def main():
-    missing = [str(p) for p in (BOOK, PAPER) if not p.exists()]
-    if missing or not shutil.which("ffmpeg"):
-        raise SystemExit(f"missing: {', '.join(missing) or 'ffmpeg'} (see {HERE / 'README.md'})")
+    missing = [str(p) for p in (BOOK, PAPER, VIMTEX) if not p.exists()]
+    missing += [tool for tool in ("ffmpeg", "nvim", "latexmk", "synctex") if not shutil.which(tool)]
+    if missing:
+        raise SystemExit(f"missing: {', '.join(missing)} (see {HERE / 'README.md'})")
     home = OUT / "home"                                    # what `~` is in the recording
     for source, folder in ((BOOK, "books"), (PAPER, "papers")):
         (home / folder).mkdir(parents=True, exist_ok=True)
         shutil.copy(source, home / folder / source.name)
+    note = compile_note(home)
+    tools = dict.fromkeys(os.path.dirname(shutil.which(tool)) for tool in ("nvim", "synctex"))
+    path = ":".join([os.path.dirname(sys.executable), "/usr/bin", "/bin", *tools])      # this checkout's pdfview first
+
     print("recording, about a minute ...")
-    path = f"{os.path.dirname(sys.executable)}:/usr/bin:/bin"          # this checkout's pdfview
-    states, end, terminal = recorder.record(storyboard(Document(str(PAPER))), str(home), path)
-    if terminal.lost or terminal.clipboard != "https://osqp.org":
-        raise SystemExit(f"the recording went wrong: {terminal.lost} lost images, clipboard {terminal.clipboard!r}")
-    recorder.save_sheet(states, end, OUT / "sheet.png")
-    recorder.save_gif(states, end, OUT / "demo.gif")
-    size = os.path.getsize(OUT / "demo.gif") / 1e6
-    print(f"{OUT / 'demo.gif'}: {end:.0f} s, {size:.1f} MB\n{OUT / 'sheet.png'}: every view, to look over first")
+    states, end, (terminal,) = recorder.record(storyboard(Document(str(PAPER))), home, {"PATH": path})
+    with tempfile.TemporaryDirectory(dir="/tmp") as sockets:                  # a socket's path must be short
+        env = {"PATH": path, "VIMTEX": str(VIMTEX), "XDG_STATE_HOME": sockets, "TMPDIR": sockets}
+        latex, latex_end, panes = recorder.record(latex_storyboard(note), home / "note", env | {"HOME": str(home)},
+                                                  split=SPLIT, setup=latex_setup())
+    lost = sum(t.lost for t in (terminal, *panes))
+    if lost or terminal.clipboard != "https://osqp.org":
+        raise SystemExit(f"the recording went wrong: {lost} lost images, clipboard {terminal.clipboard!r}")
+
+    both = states + [(end + at, state) for at, state in latex]
+    recorder.save_sheet(both, end + latex_end, OUT / "sheet.png")
+    recorder.save_gif(both, end + latex_end, OUT / "demo.gif")
+    recorder.save_gif(latex, latex_end, OUT / "latex.gif")
+    for name, seconds in (("demo.gif", end + latex_end), ("latex.gif", latex_end)):
+        print(f"{OUT / name}: {seconds:.0f} s, {os.path.getsize(OUT / name) / 1e6:.1f} MB")
+    print(f"{OUT / 'sheet.png'}: every view, to look over first")
 
 
 if __name__ == "__main__":
