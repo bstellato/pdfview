@@ -86,6 +86,8 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 
 A click on a link inside the document jumps to its target.
 
+The bar uses Herdr's graphite or paper colors, whichever fits the pane's background.
+
 ### Web links
 
 A plain click on a web link copies it to the clipboard (OSC 52) and shows it on the last line.
@@ -107,8 +109,6 @@ the wheel move; `h`/`l` fold and unfold; `/` filters by words in the title. Ente
 a click jumps to the section, `q` closes. It opens on the section you are in, which
 the bar names while you read. A long outline starts folded except around
 that section.
-
-The bar uses Herdr's graphite or paper colors, whichever fits the pane's background.
 
 ## LaTeX: forward and backward search
 
