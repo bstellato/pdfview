@@ -73,7 +73,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `h` `j` `k` `l` | pan; `j`/`k` turn the page at the edge |
 | mouse wheel, trackpad | scroll through the pages; sideways when the page is wider than the pane |
 | click | follow a link |
-| Cmd-click | open a web link in the browser; [other keys](#web-links) in kitty, Ghostty, and on Linux |
+| Cmd-click | open a web link in the browser; [other keys](https://github.com/bstellato/pdfview#web-links) in kitty, Ghostty, and on Linux |
 | double-click | open the LaTeX source of this spot in the editor |
 | `f` | label the links on the page, then type a label |
 | `c` | table of contents (also `:toc`) |
