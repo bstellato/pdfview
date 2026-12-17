@@ -14,7 +14,7 @@ typing go in the row below it, as in nvim.
   wheel, trackpad      scroll, from page to page
   click                follow a link      f             label the links, type a label
   double-click         open the LaTeX source of this spot in the editor (SyncTeX)
-  Cmd-click            open a web link (Ctrl-Shift-click on Linux)
+  Cmd-click            open a web link (Ctrl on Linux; Ghostty: and Shift; kitty: Ctrl-Shift)
   c                    table of contents (also :toc): j/k move, h/l fold, / filter,
                        Enter or a click jumps, q closes
   Ctrl-o / Tab         back / forward after a jump

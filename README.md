@@ -13,8 +13,8 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
 - **Smooth scrolling** from page to page with the mouse wheel or a trackpad.
 - **Fast page turns.** The next ten pages are sent ahead while you read. Go fast and
   you see rough pages, which sharpen when you stop.
-- **Links.** Click to follow one, Cmd-click to open a web link in the browser (Ctrl-Shift-click
-  on Linux), or label them all with `f` and type. `Ctrl-o` goes back.
+- **Links.** Click to follow one, Cmd-click to open a web link in the browser, or label
+  them all with `f` and type. `Ctrl-o` goes back.
 - **Table of contents** with folding and a filter. The bar names the section you
   are reading.
 - **Search** with highlighted matches; `n` and `N` step through them.
@@ -71,7 +71,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `h` `j` `k` `l` | pan; `j`/`k` turn the page at the edge |
 | mouse wheel, trackpad | scroll through the pages; sideways when the page is wider than the pane |
 | click | follow a link |
-| Cmd-click; Ctrl-Shift-click on Linux | open a web link in the browser |
+| Cmd-click | open a web link in the browser; [other keys](#web-links) in kitty, Ghostty, and on Linux |
 | double-click | open the LaTeX source of this spot in the editor |
 | `f` | label the links on the page, then type a label |
 | `c` | table of contents (also `:toc`) |
@@ -84,12 +84,23 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `:` | command line: `:12`, `:150%`, `:noh` (no highlights), `:help`, `:q` |
 | `q` | quit |
 
-A click on a link inside the document jumps to its target. A web link opens in
-your browser with Cmd-click, right on the page. In kitty and Ghostty on Linux it is
-Ctrl-Shift-click: Shift keeps the terminal from handing the click to pdfview.
-The cells under the image carry the link as a terminal hyperlink (OSC 8). That works
-also when the viewer runs on another machine. A plain click copies the link to
-the clipboard (OSC 52) and shows it on the last line.
+A click on a link inside the document jumps to its target.
+
+### Web links
+
+A plain click on a web link copies it to the clipboard (OSC 52) and shows it on the last line.
+To open it in your browser, hold the keys that your terminal uses for links:
+
+| Terminal | Mac | Linux |
+|---|---|---|
+| Herdr | Cmd-click | Ctrl-click |
+| Ghostty | Cmd-Shift-click | Ctrl-Shift-click |
+| kitty | Ctrl-Shift-click | Ctrl-Shift-click |
+
+The cells under the image carry the link as a terminal hyperlink (OSC 8), so this also works
+when the viewer runs on another machine.
+
+### Table of contents
 
 The table of contents takes the place of the page. `j`/`k`, `g`/`G`, PgUp/PgDn, and
 the wheel move; `h`/`l` fold and unfold; `/` filters by words in the title. Enter or

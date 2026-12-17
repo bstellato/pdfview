@@ -5,7 +5,7 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 
 ## Unreleased
 
-- kitty and Ghostty are tested now, on Linux. Web links open with Ctrl-Shift-click there, and the help (`?`) and the README say so.
+- kitty and Ghostty are tested now, on Linux. The README lists [the keys that open a web link](https://github.com/bstellato/pdfview#web-links) in each terminal.
 
 ## 0.4.0 (2026-12-16)
 
