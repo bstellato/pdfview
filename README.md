@@ -1,7 +1,7 @@
 # pdfview
 
 Read PDFs in the terminal. Made for [Herdr](https://herdr.dev) panes, also with the app
-on another machine.
+on another machine. Works in kitty and Ghostty too.
 
 ![pdfview turning pages, scrolling, searching, following links, and jumping between LaTeX source and PDF in a terminal](https://github.com/user-attachments/assets/8d56f22b-81e6-4110-a351-f6cd046f70ab)
 
@@ -39,8 +39,9 @@ terminal:
 - It sends each page as one compressed PNG and keeps it under 2.5 MB, rendering coarser
   when needed.
 
-Other terminals with this protocol, such as kitty and Ghostty, should work too but are not
-tested. `pdfview --check-terminal` [shows what yours can do](#checking-a-terminal).
+It also works in kitty and Ghostty: tested on Linux, with kitty 0.45, Ghostty 1.3, and pdfview
+0.4.0. Other terminals with this protocol may work but are not tested.
+`pdfview --check-terminal` [shows what yours can do](#checking-a-terminal).
 
 ## Install
 
@@ -70,7 +71,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `h` `j` `k` `l` | pan; `j`/`k` turn the page at the edge |
 | mouse wheel, trackpad | scroll through the pages; sideways when the page is wider than the pane |
 | click | follow a link |
-| Cmd-click | open a web link in the browser |
+| Cmd-click | open a web link in the browser; [other keys](#web-links) in kitty, Ghostty, and on Linux |
 | double-click | open the LaTeX source of this spot in the editor |
 | `f` | label the links on the page, then type a label |
 | `c` | table of contents (also `:toc`) |
@@ -83,19 +84,31 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `:` | command line: `:12`, `:150%`, `:noh` (no highlights), `:help`, `:q` |
 | `q` | quit |
 
-A click on a link inside the document jumps to its target. A web link opens in
-your browser with Cmd-click, right on the page (Ctrl-click in some terminals):
-the cells under the image carry it as a terminal hyperlink (OSC 8). That works
-also when the viewer runs on another machine. A plain click copies the link to
-the clipboard (OSC 52) and shows it on the last line.
+A click on a link inside the document jumps to its target.
+
+The bar uses Herdr's graphite or paper colors, whichever fits the pane's background.
+
+### Web links
+
+A plain click on a web link copies it to the clipboard (OSC 52) and shows it on the last line.
+To open it in your browser, hold the keys that your terminal uses for links:
+
+| Terminal | Mac | Linux |
+|---|---|---|
+| Herdr | Cmd-click | Ctrl-click |
+| Ghostty | Cmd-Shift-click | Ctrl-Shift-click |
+| kitty | Ctrl-Shift-click | Ctrl-Shift-click |
+
+The cells under the image carry the link as a terminal hyperlink (OSC 8), so this also works
+when the viewer runs on another machine.
+
+### Table of contents
 
 The table of contents takes the place of the page. `j`/`k`, `g`/`G`, PgUp/PgDn, and
 the wheel move; `h`/`l` fold and unfold; `/` filters by words in the title. Enter or
 a click jumps to the section, `q` closes. It opens on the section you are in, which
 the bar names while you read. A long outline starts folded except around
 that section.
-
-The bar uses Herdr's graphite or paper colors, whichever fits the pane's background.
 
 ## LaTeX: forward and backward search
 
