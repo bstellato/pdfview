@@ -12,7 +12,7 @@ from PIL import Image, ImageChops, ImageStat
 from test_keys import DOWN, LEFT, RIGHT, UP, Fake
 
 from pdfview import term, viewer
-from pdfview.document import Document
+from pdfview.document import Document, tint
 
 
 class Screen:
@@ -69,13 +69,13 @@ class Screen:
     def paint(self, cols, rows, cell, k, background):
         """What the pane shows, with k pixels for every display pixel."""
         out = Image.new("RGB", (cols * cell[1] * k, rows * cell[0] * k), background)
-        for image_id, (row, col, c) in self.shown.items():
-            image = Image.open(io.BytesIO(self.images[image_id])).convert("RGB")
+        for image_id, (row, col, c) in sorted(self.shown.items(), key=lambda item: item[1][2].get("z", 0)):
+            image = Image.open(io.BytesIO(self.images[image_id])).convert("RGBA")
             assert c["x"] + c["w"] <= image.width and c["y"] + c["h"] <= image.height, "a part outside the image"
             part = image.crop((c["x"], c["y"], c["x"] + c["w"], c["y"] + c["h"]))
             size = c["c"] * cell[1] * k, c["r"] * cell[0] * k
-            out.paste(part if part.size == size else part.resize(size),
-                      ((col - 1) * cell[1] * k, (row - 1) * cell[0] * k))
+            part = part if part.size == size else part.resize(size)
+            out.paste(part, ((col - 1) * cell[1] * k, (row - 1) * cell[0] * k), part)
         return out
 
 
@@ -133,12 +133,16 @@ class Pane(Fake):
         for n, lay in lays:
             w, h = doc.size(n)
             x0, _, x1, _ = lay.clip(lay.bands()[0], w, h)
-            example = next(view for view in v.shown if view.page == n)
+            example = next(view for view in v.shown if view.page == n and isinstance(view, viewer.View))
             args = (n, lay.scale(w, h, k), (x0, 0, x1, h), example.colors, example.query, example.hit, example.hints,
                     example.mark)
             if args not in self.drawn:
                 self.drawn[args] = decode(doc.render(*args))
-            page = self.drawn[args]
+            page, selected = self.drawn[args], [r for m, *span in v.spans() if m == n for r in doc.boxes(n, *span)]
+            if selected:
+                over = Image.open(io.BytesIO(tint(selected, args[1], args[2], (0, 0)))).convert("RGBA")
+                page = page.copy()
+                page.paste(over, (0, 0), over)
             top, bottom = max(0, lay.top), min(rows * cell[0], lay.top + lay.height)
             left = (lay.col0 - 1) * cell[1] * k
             x, width = (lay.left - lay.across[0]) * k, lay.box_cols * cell[1] * k
@@ -219,7 +223,12 @@ def test_random_keys_always_end_on_the_right_sharp_page(sample, monkeypatch):
             what = rng.random()
             if what < 0.7:
                 key = rng.choice([*"nnnnppjjkkiowd0gGch\r", *wheel * 2]) if rng.random() < 0.95 else "r"
-                pane.press(*[key] * (rng.randrange(1, 12) if key in wheel else 1),
+                keys = [key] * (rng.randrange(1, 12) if key in wheel else 1)
+                if rng.random() < 0.15:               # drag over the page, now and then with the wheel turning
+                    keys = [f"\x1b[<{b};{rng.randrange(25, 100)};{rng.randrange(1, 43)}M" for b in (0, *[32] * 4)]
+                    keys.insert(3, rng.choice(wheel)) if rng.random() < 0.3 else None
+                    keys += [keys[-1][:-1].replace("<32", "<0") + "m"] * (rng.random() < 0.8)
+                pane.press(*keys,
                            after=rng.choice([0.01, 0.05, 1]), hear=rng.random() < 0.5)
                 if pane.v.in_contents and rng.random() < 0.3:
                     pane.press("q")
@@ -652,3 +661,52 @@ def test_a_long_document_at_high_zoom(long, keys):
     assert sum(4 * width * height for width, height in (h.shape for h in pane.v.held.values())) < 320e6
     views = [views[0] for views in itertools.islice(pane.v.wanted(), 5)]
     assert all(map(pane.v.fresh, views))              # the nearest ones are there
+
+
+def test_selecting_sends_only_a_thin_layer_over_the_page(sample):
+    pane = Pane(Document(sample), page=4)
+    pane.rest()
+    pages, before = [view for view in pane.v.shown], pane.screen.sent
+    pane.press("\x1b[<0;38;7M", *[f"\x1b[<32;{col};7M" for col in range(39, 60)], after=0.01)
+    pane.check()
+    tints = [view for view in pane.v.shown if isinstance(view, viewer.Tint)]
+    assert len(tints) == 1 and [view for view in pane.v.shown if view not in tints] == pages       # still sharp
+    assert pane.screen.sent - before < 21 * 1000 and len(pane.screen.images) == len(pane.v.held)
+    pane.press("\x1b[<0;60;7m", "\x1b")
+    pane.check()
+    assert pages == list(pane.v.shown)
+
+
+def test_a_selection_moves_with_the_page_and_runs_over_the_gap_between_two(sample):
+    pane = Pane(Document(sample), page=4)
+    pane.press("w", "\x1b[<0;15;14M", "\x1b[<32;30;14M")
+    pane.check()
+    pane.scroll(*[DOWN] * 8, gap=0.03)                # with the button down: more and more is selected
+    assert pane.v.selection[1][0] == 4
+    pane.scroll(*[DOWN] * 9, gap=0.03)
+    pane.check()
+    assert [view.page for view in pane.v.shown if isinstance(view, viewer.View)][-1] == 5
+    pane.press("\x1b[<32;90;38M", "\x1b[<0;90;38m")
+    pane.check()
+    assert [span[0] for span in pane.v.spans()] == [4, 5]
+
+
+def test_a_selected_line_that_ends_where_two_pictures_meet(tmp_path):
+    path = tmp_path / "edge.pdf"                      # bands are 200 points high; the margin of these lines is 1.5
+    path.write_bytes(pdfgen.build([dict(text=[(100, 199, 12, "HHHHHH")]),
+                                   dict(text=[(100, 210.5, 12, "HHHHHH")])]))
+    for page, row in ((1, 10), (2, 11)):
+        pane = Pane(Document(str(path)), page=page)
+        pane.press(f"\x1b[<0;35;{row}M", f"\x1b[<32;60;{row}M")
+        assert sum(isinstance(view, viewer.Tint) for view in pane.v.shown) == 2
+        pane.check()
+
+
+def test_selecting_without_pages_sent_ahead(sample, monkeypatch):
+    monkeypatch.setenv("PDFVIEW_AHEAD", "0")
+    f = Fake(Document(sample), page=4)
+    f.v.draw()
+    f.keys("\x1b[<0;38;7M", "\x1b[<32;60;7M")
+    f.out.clear()
+    f.v.draw()
+    assert re.findall(rb"a=T[^;]*", f.written())[-1].count(b"z=1") == 1 and not f.v.held

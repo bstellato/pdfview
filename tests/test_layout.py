@@ -172,3 +172,12 @@ def test_reveal():
     assert layout.reveal(0.1, 0.3, 0.4) == 0.0                        # above: the page starts here
     assert layout.reveal(0.9, 0.0, 0.3, margin=0.1) == pytest.approx(0.87)
     assert layout.reveal(0.5, None, 0.3) == pytest.approx(0.4)        # another page: no pan to keep
+
+
+def test_nearest_is_to_page_inside_the_box_and_its_edge_outside():
+    v = lay()                                         # columns 31 to 90, all 40 rows
+    assert v.nearest(45, 10, *A4) == (v.to_page(45, 10, *A4), 0)
+    assert v.nearest(2, 10, *A4)[0] == pytest.approx((0, 200))
+    assert v.nearest(110, 99, *A4)[0] == pytest.approx((600, 800))
+    moved = lay(shift=200)                            # the page starts 10 rows down, below another one
+    assert moved.nearest(45, 4, *A4) == (pytest.approx((150, 0)), pytest.approx(6))

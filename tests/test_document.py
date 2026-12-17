@@ -1,13 +1,28 @@
+import io
+import math
 import os
 import pathlib
 import shutil
 import time
 
+import pdfgen
 import pytest
 from conftest import BOX_VIEW, decode
-from PIL import ImageChops
+from PIL import Image, ImageChops
 
-from pdfview.document import HIGHLIGHT, OPEN_PAGES, Document, Heading, hint_labels, png_encode, readable
+from pdfview.document import (
+    HIGHLIGHT,
+    OPEN_PAGES,
+    Document,
+    Heading,
+    hint_labels,
+    in_lines,
+    png_encode,
+    png_size,
+    readable,
+    tint,
+    with_space,
+)
 
 FULL = (0, 0, 600, 800)
 
@@ -164,6 +179,82 @@ def test_text(sample):
 def test_text_has_no_control_characters():
     assert readable("compli\x02cated: x \x17 0, \x02x\x15\r\nnext\tline") == \
         "complicated: x \ufffd 0, \ufffdx\ufffd\r\nnext\tline"
+
+
+LEFT_COLUMN = "The first line of the left column", "goes on in the second line and", "ends here."
+RIGHT_COLUMN = "The right column starts with this", "line and has one more line."
+
+
+@pytest.fixture
+def columns(tmp_path):
+    path = tmp_path / "columns.pdf"
+    path.write_bytes(pdfgen.build([dict(text=[
+        *((50, 100 + 14 * k, 12, text) for k, text in enumerate(LEFT_COLUMN)),
+        *((320, 100 + 14 * k, 12, text) for k, text in enumerate(RIGHT_COLUMN))]), dict()]))
+    return Document(str(path))
+
+
+def test_passage_between_two_points(sample):
+    doc = Document(sample)
+    (x0, y0, _, y1), (_, _, x1, _) = (doc.matches(4, "needle")[k][0] for k in (0, 1))
+    start, end = (doc.caret(4, x, (y0 + y1) / 2) for x in (x0, x1))
+    assert doc.passage(4, start, end) == "Needle here and a needle"
+    (box,) = doc.boxes(4, start, end)
+    assert x0 - 2 < box[0] < x0 and x1 < box[2] < x1 + 2
+    assert box[1] <= y0 and box[3] >= y1 and doc.boxes(4, start, start) == [] and doc.passage(4, start, start) == ""
+
+
+def test_caret_goes_to_the_nearer_side_of_a_letter(sample):
+    doc = Document(sample)
+    x0, y0, x1, y1 = doc.matches(4, "N")[0][0]
+    at = [doc.caret(4, x0 + part * (x1 - x0), (y0 + y1) / 2) for part in (0.1, 0.4, 0.6, 0.9)]
+    assert at == [at[0], at[0], at[0] + 1, at[0] + 1]
+
+
+def test_caret_stays_in_the_column(columns):
+    def before(x, y):
+        return columns.passage(1, 0, columns.caret(1, x, y)).split("\n")[-1]
+
+    assert before(250, 125) == LEFT_COLUMN[2]         # right of a short line: its end, not the long one above it
+    assert before(40, 109) in ("", LEFT_COLUMN[0])    # between two lines, left of them
+    assert before(590, 97) == RIGHT_COLUMN[0]
+    assert before(590, 700) == RIGHT_COLUMN[1]        # far below everything, on the right
+    for k, y in enumerate((97, 111)):                 # the same height, two columns
+        assert LEFT_COLUMN[k].startswith(before(210, y)) and len(before(210, y)) > 20
+        assert RIGHT_COLUMN[k].startswith(before(340, y)) and 1 < len(before(340, y)) < 8
+
+
+def test_a_selection_follows_the_text_from_column_to_column(columns):
+    start, end = columns.caret(1, 50, 111), columns.caret(1, 590, 97)
+    assert columns.passage(1, start, end).split("\n") == [*LEFT_COLUMN[1:], RIGHT_COLUMN[0]]
+    boxes = columns.boxes(1, start, end)
+    assert len(boxes) == 3 and all(x1 < 300 or x0 > 300 for x0, _, x1, _ in boxes)
+    assert columns.passage(1, 0, math.inf).split("\n") == [*LEFT_COLUMN, *RIGHT_COLUMN]
+
+
+def test_letters_joined_into_one_stay_in_their_line():
+    boxes = [(0, 3, 4, 8), *[(4, 0, 14, 8)] * 3, (14, 3, 18, 8), (0, 12, 4, 20)]       # "e", "ffi" in one box, "c"
+    assert [(line.chars[0][0], line.end, line.box) for line in in_lines(enumerate(boxes))] == [
+        (0, 5, (0, 0, 18, 8)), (5, 6, (0, 12, 4, 20))]
+
+
+def test_no_caret_on_a_page_without_text(columns):
+    assert columns.caret(2, 100, 100) is None and columns.boxes(2, 0, math.inf) == []
+
+
+def test_tint_looks_like_a_highlight_and_fits_the_picture(sample):
+    doc = Document(sample)
+    clip, margin = (0, 100, 600, 200), (7, 5)
+    page = doc.render(4, (2.0, 2.0), clip, margin=(*margin, (9, 9, 9)))
+    png = tint([with_space(r) for r in doc.matches(4, "needle")[0]], (2.0, 2.0), clip, margin)
+    over = Image.open(io.BytesIO(png)).convert("RGBA")
+    assert over.size == png_size(page) and len(png) < 1000
+    both = Image.alpha_composite(decode(page).convert("RGBA"), over).convert("RGB")
+    found = decode(doc.render(4, (2.0, 2.0), clip, query="Needle here", margin=(*margin, (9, 9, 9))))
+    x0, y0, x1, _ = doc.matches(4, "needle")[0][0]
+    spot = round(x0 + x1), round((y0 - 1 - clip[1]) * 2) + margin[0]         # paper, just above the word
+    assert max(abs(a - b) for a, b in zip(both.getpixel(spot), found.getpixel(spot), strict=True)) <= 2
+    assert min(both.getpixel(spot)) < 200 and both.getpixel((20, 60)) == (255, 255, 255)
 
 
 def test_find_wraps_and_ignores_case(sample):

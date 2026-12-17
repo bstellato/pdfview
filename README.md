@@ -17,13 +17,14 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
   them all with `f` and type. `Ctrl-o` goes back.
 - **Table of contents** with folding and a filter. The bar names the section you
   are reading.
+- **Select and copy text** with the mouse, right on the page.
 - **Search** with highlighted matches; `n` and `N` step through them.
 - **Dark pages** in the colors of your terminal.
 - **Live reload** when the file changes, for example after a LaTeX build.
 - **LaTeX, both ways.** From a line in your editor to its place in the PDF, highlighted, and
   with a double-click from the PDF to the source line.
   [Setup for vimtex and other editors](https://github.com/bstellato/pdfview#latex-forward-and-backward-search).
-- Zoom, fit to width, and the page's text in `less` to select and copy.
+- Zoom, fit to width, and the page's text in `less`.
 - Vim-like keys, a bar like Neovim's lualine, and a row for messages below it, so the two line up
   side by side.
 
@@ -72,6 +73,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `w` | fit width / fit page |
 | `h` `j` `k` `l` | pan; `j`/`k` turn the page at the edge |
 | mouse wheel, trackpad | scroll through the pages; sideways when the page is wider than the pane |
+| drag | select text, and copy it when you let go; `Esc` or a click removes the highlight |
 | click | follow a link |
 | Cmd-click | open a web link in the browser; [other keys](https://github.com/bstellato/pdfview#web-links) in kitty, Ghostty, and on Linux |
 | double-click | open the LaTeX source of this spot in the editor |
@@ -80,7 +82,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `Ctrl-o`, `Tab` | back, forward after a jump |
 | `/`, then `n` `N` | search, next / previous match; `:noh` ends it, and `n` turns pages again |
 | `d` | dark page: recolor paper and ink to the pane's colors |
-| `t` | page text in `less`, to select and copy |
+| `t` | page text in `less` |
 | `r` | reload; also automatic when the file changes |
 | `Ctrl-g` | show the file's path and page count (also `:f`) |
 | `:` | command line: `:12`, `:150%`, `:noh` (no highlights), `:help`, `:q` |
@@ -201,7 +203,8 @@ forward search may highlight that page's footer.
   turns sending ahead off, and with it the smooth scrolling.
 - `PDFVIEW_QUALITY` sets image pixels per display pixel. The default is 1 on a
   high-density display, where the page then shows pixel for pixel, and 2 otherwise.
-- No text selection on the page itself; use `t`.
+- Copied text is what the PDF has: words and paragraphs are fine, but a formula comes out in
+  pieces, and a scan without a text layer has nothing to select.
 
 ## Checking a terminal
 
