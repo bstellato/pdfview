@@ -134,7 +134,8 @@ class Terminal:
         if action in "pT":
             if name in self.images:
                 cursor = self.screens[-1].cursor
-                self.placed[name] = cursor.x, cursor.y, int(values["c"]), int(values["r"]), self.images[name]
+                part = tuple(int(values[k]) for k in "xywh") if "w" in values else None
+                self.placed[name] = cursor.x, cursor.y, int(values["c"]), int(values["r"]), self.images[name], part
             else:
                 self.lost += 1
                 os.write(self.fd, b"\x1b_Gi=%d;ENOENT\x1b\\" % name)
@@ -262,8 +263,11 @@ def font_for(char, bold):
 
 
 @functools.lru_cache(64)
-def picture(png, width, height):
-    return Image.open(io.BytesIO(png)).convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+def picture(png, width, height, part=None):
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    if part:
+        image = image.crop((part[0], part[1], part[0] + part[2], part[1] + part[3]))
+    return image.resize((width, height), Image.Resampling.LANCZOS)
 
 
 def color(name, default):
@@ -309,8 +313,8 @@ def draw(state):
                         d.line((x, y + 22, x + CELL_W - 1, y + 22), fill=ink)
         if pane["cursor"]:
             block(at + pane["cursor"][0], pane["cursor"][1], DIM)
-        for col, row, cols, rows, png in pane["images"]:
-            image.paste(picture(png, cols * CELL_W, rows * CELL_H), corner(at + col, row))
+        for col, row, cols, rows, png, part in pane["images"]:
+            image.paste(picture(png, cols * CELL_W, rows * CELL_H, part), corner(at + col, row))
 
     d.rectangle((0, HEIGHT - BOTTOM, WIDTH, HEIGHT), fill=BAR)
     d.line((0, HEIGHT - BOTTOM, WIDTH, HEIGHT - BOTTOM), fill=EDGE)

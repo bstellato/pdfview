@@ -19,6 +19,7 @@ def build(pages, outline=(), named=None, width=600, height=800):
         links:  [((x0, y0, x1, y1), target)]     target: ("page", n, y) | ("uri", url)
                                                          | ("named", name) | ("remote", file)
         rotate: 0, 90, 180, 270
+        size:   (width, height) when it differs from the others
     outline: [(level, title, page or (page, y))] with levels starting at 1
     named:   {name: (page, y)} named destinations
     """
@@ -39,20 +40,20 @@ def build(pages, outline=(), named=None, width=600, height=800):
 
     pending = []                                # annotations are numbered after all pages
     for i, spec in enumerate(pages):
-        ops = []
+        ops, (_, tall) = [], spec.get("size", (width, height))
         for x0, y0, x1, y1 in spec.get("boxes", ()):
-            ops.append(f"0 g {x0} {height - y1} {x1 - x0} {y1 - y0} re f")
+            ops.append(f"0 g {x0} {tall - y1} {x1 - x0} {y1 - y0} re f")
         for x, y, size, string in spec.get("text", ()):
-            ops.append(f"BT /F1 {size} Tf {x} {height - y} Td ({_esc(string)}) Tj ET")
+            ops.append(f"BT /F1 {size} Tf {x} {tall - y} Td ({_esc(string)}) Tj ET")
         stream = "\n".join(ops).encode("latin-1")
         pending.append((i, spec))
         add("", page_nums[i])                   # placeholder, needs annotation numbers
         add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream", page_nums[i] + 1)
 
     for i, spec in pending:
-        annots = []
+        annots, (wide, tall) = [], spec.get("size", (width, height))
         for (x0, y0, x1, y1), target in spec.get("links", ()):
-            rect = f"[{x0} {height - y1} {x1} {height - y0}]"
+            rect = f"[{x0} {tall - y1} {x1} {tall - y0}]"
             if target[0] == "page":
                 action = f"/Dest {dest(target[1], target[2])}"
             elif target[0] == "named":
@@ -63,7 +64,7 @@ def build(pages, outline=(), named=None, width=600, height=800):
                 action = f"/A << /S /URI /URI ({_esc(target[1])}) >>"
             annots.append(add(f"<< /Type /Annot /Subtype /Link /Rect {rect} /Border [0 0 0] {action} >>"))
         refs = " ".join(f"{a} 0 R" for a in annots)
-        add(f"<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {width} {height}] /Rotate {spec.get('rotate', 0)} "
+        add(f"<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {wide} {tall}] /Rotate {spec.get('rotate', 0)} "
             f"/Resources << /Font << /F1 {font} 0 R >> >> /Contents {page_nums[i] + 1} 0 R /Annots [{refs}] >>",
             page_nums[i])
 

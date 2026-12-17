@@ -310,3 +310,15 @@ def test_view_to_typeset(sample):
     for x, y in ((0, 0), (123.4, 567.8), (600, 800)):
         assert doc.view_to_typeset(1, x, y) == pytest.approx((x, y), abs=0.01)
     assert doc.view_to_typeset(3, 10, 10) is None                                 # rotated
+
+
+@pytest.mark.parametrize("rough", [False, True])
+@pytest.mark.parametrize("colors", [None, ((23, 25, 29), (163, 167, 176))])
+def test_margins_have_the_color_of_the_pane(sample, rough, colors):
+    pane = (23, 25, 29)
+    doc = Document(sample)
+    plain = decode(doc.render(1, 1.0, FULL, colors=colors, rough=rough))
+    image = decode(doc.render(1, 1.0, FULL, colors=colors, rough=rough, margin=(20, 10, pane)))
+    assert image.size == (600, 830) and image.crop((0, 20, 600, 820)).tobytes() == plain.tobytes()
+    for y in (0, 19, 820, 829):
+        assert image.getpixel((5, y)) == (pane if rough or colors else (25, 25, 25))      # gray goes with a gray page

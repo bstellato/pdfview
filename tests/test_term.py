@@ -32,10 +32,12 @@ def test_upload_place_and_delete():
     first, payload, flags = decode_image(term.upload(png, 7))
     assert payload == png and flags[-1] == b"0"
     assert first == {b"a": b"t", b"f": b"100", b"i": b"7", b"q": b"2", b"m": b"1"}      # sent, not shown
-    assert term.place(7, 60, 40) == b"\x1b_Ga=p,i=7,c=60,r=40,C=1,q=2\x1b\\"
+    assert term.place(7, 60, 40) == b"\x1b_Ga=p,i=7,p=1,c=60,r=40,C=1,q=2\x1b\\"
+    assert term.place(7, 60, 4, (0, 20, 600, 80), report=True) == \
+        b"\x1b_Ga=p,i=7,p=1,x=0,y=20,w=600,h=80,c=60,r=4,C=1,q=1\x1b\\"
     assert term.unplace(7) == b"\x1b_Ga=d,d=i,i=7,q=2\x1b\\"           # lower case: the data stays
     assert term.free(7) == b"\x1b_Ga=d,d=I,i=7,q=2\x1b\\"
-    assert decode_image(term.image(png, 3, 2, 9))[0][b"i"] == b"9"
+    assert decode_image(term.image(png, 3, 2, (0, 5, 30, 40)))[0][b"y"] == b"5"
 
 
 def test_focus_reports_are_events():

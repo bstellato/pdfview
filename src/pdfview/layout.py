@@ -1,7 +1,33 @@
-"""Where the page goes on screen. Pure arithmetic, no terminal and no PDF."""
+"""Where the page goes on screen. Pure arithmetic, no terminal and no PDF.
+
+A terminal places images on whole cells, and shows any part of one. So a page goes out as
+pictures, and scrolling only names other parts of them. It is cut into bands, because
+everything else waits while a picture is on its way. A band also has the first row of the next
+one, or an empty margin at the edge of the page: two pictures can then always meet between two
+rows of cells."""
+import math
 from dataclasses import dataclass
 
 ZOOM_MIN, ZOOM_MAX = 0.25, 8.0
+BAND_ROWS = 10
+
+
+@dataclass(frozen=True)
+class Band:
+    """One picture of a page: all that is shown of its width, from start to end in display pixels from its top."""
+    start: int
+    end: int
+    above: int             # empty pixels above the page, part of the picture
+    below: int
+
+
+@dataclass(frozen=True)
+class Slice:
+    """Some rows of the pane and what they show: the part of a band that starts `skip` pixels down."""
+    band: int
+    row: int               # 1-based
+    rows: int
+    skip: int
 
 
 @dataclass(frozen=True)
@@ -20,23 +46,60 @@ class Layout:
     oy: float
     max_ox: float
     max_oy: float
-    cell_w: float          # a cell in display pixels
-    cell_h: float
+    cell_w: int            # a cell in display pixels
+    cell_h: int
+    shift: int = 0         # display pixels the whole box is moved down, between two pages
 
-    def clip(self, page_w, page_h):
-        """The shown region in page points: x0, y0, x1, y1."""
-        x0, y0 = self.ox * page_w, self.oy * page_h
-        return x0, y0, x0 + self.view_w / self.full_w * page_w, y0 + self.view_h / self.full_h * page_h
+    @property
+    def width(self):
+        """The whole page in whole display pixels. One that fits is stretched to its box, by under a cell:
+        its picture then has exactly the pixels of its cells, and nothing is resampled."""
+        return max(self.box_cols * self.cell_w, round(self.full_w) if self.max_ox > 1e-9 else 0)
 
-    def scale(self, page_w, page_h, quality, max_pixels):
-        """Pixels per point, across and down, for an image of `quality` pixels per display pixel.
+    @property
+    def height(self):
+        return max(self.box_rows * self.cell_h, round(self.full_h) if self.max_oy > 1e-9 else 0)
 
-        The two differ by under one cell over the page: the image then has exactly the
-        pixels of its box, and at quality 1 the terminal shows it without resampling."""
-        w, h = self.box_cols * self.cell_w, self.box_rows * self.cell_h
-        quality = min(quality, (max_pixels / (w * h)) ** 0.5)
-        x0, y0, x1, y1 = self.clip(page_w, page_h)
-        return w * quality / (x1 - x0), h * quality / (y1 - y0)
+    @property
+    def top(self):
+        """Where the top of the page is, in display pixels from the top of the pane. Negative: above it."""
+        hidden = min(round(self.oy * self.height), self.height - self.box_rows * self.cell_h)
+        return (self.row0 - 1) * self.cell_h - hidden + self.shift
+
+    def bands(self):
+        """The pictures this page is cut into, from its top."""
+        row, size = self.cell_h, BAND_ROWS * self.cell_h
+        count = max(1, round(self.height / size))
+        return [Band(0 if k == 0 else k * size, self.height if k == count - 1 else (k + 1) * size + row,
+                     row if k == 0 else 0, row if k == count - 1 else 0) for k in range(count)]
+
+    def slices(self):
+        """What the pane shows of this page."""
+        bands, row, top, out = self.bands(), self.cell_h, self.top, []
+        r = max(0, top // row)
+        end = min(self.rows, math.ceil((top + self.height) / row))
+        while r < end:
+            y = r * row - top                         # this row on the page; negative in the margin above it
+            k = max(0, min(len(bands) - 1, y // (BAND_ROWS * row)))
+            band = bands[k]
+            stop = end if k == len(bands) - 1 else min(end, math.ceil((bands[k + 1].start + top) / row))
+            out.append(Slice(k, r + 1, stop - r, y - band.start + band.above))
+            r = stop
+        return out
+
+    def clip(self, band, page_w, page_h):
+        """The part of the page in a band, in page points: x0, y0, x1, y1."""
+        x0 = min(round(self.ox * self.width), self.width - self.box_cols * self.cell_w)
+        return (x0 / self.width * page_w, band.start / self.height * page_h,
+                (x0 + self.box_cols * self.cell_w) / self.width * page_w, band.end / self.height * page_h)
+
+    def quality(self, band, wanted, max_pixels):
+        """Image pixels per display pixel: as wanted, or less for a very large picture."""
+        return min(wanted, (max_pixels / (self.box_cols * self.cell_w * (band.end - band.start))) ** 0.5)
+
+    def scale(self, page_w, page_h, quality):
+        """Image pixels per point, across and down. The two differ by under one cell over the page."""
+        return self.width * quality / page_w, self.height * quality / page_h
 
     def cell_to_page(self, col, row, page_w, page_h):
         """Center of a screen cell (1-based) as a point on the page, or None outside the page box."""
@@ -44,20 +107,22 @@ class Layout:
 
     def to_page(self, x, y, page_w, page_h):
         """A place in the pane, in cells from its top left corner, as a point on the page, or None outside it."""
-        u, v = (x - self.col0 + 1) / self.box_cols, (y - self.row0 + 1) / self.box_rows
-        if not (0 <= u <= 1 and 0 <= v <= 1):
+        u = (x - self.col0 + 1) / self.box_cols
+        v = (y - self.shift / self.cell_h - self.row0 + 1) / self.box_rows
+        if not (0 <= u <= 1 and 0 <= v <= 1 and 0 <= y <= self.rows):
             return None
         return ((self.ox + u * self.view_w / self.full_w) * page_w,
                 (self.oy + v * self.view_h / self.full_h) * page_h)
 
     def cells_near(self, rect, page_w, page_h):
         """The screen cells on and just around a rectangle of the page, as (col, row)."""
-        def span(a, b, size, offset, part, first, count):
-            lo, hi = ((v / size - offset) / part * count for v in (a, b))
-            return range(first + max(0, int(lo) - 1), first + min(count, int(hi) + 2))
+        def span(a, b, size, offset, part, first, count, last):
+            lo, hi = (first + (v / size - offset) / part * count for v in (a, b))
+            return range(max(1, math.floor(lo) - 1), min(last, math.floor(hi) + 1) + 1)
 
-        cols = span(rect[0], rect[2], page_w, self.ox, self.view_w / self.full_w, self.col0, self.box_cols)
-        rows = span(rect[1], rect[3], page_h, self.oy, self.view_h / self.full_h, self.row0, self.box_rows)
+        cols = span(rect[0], rect[2], page_w, self.ox, self.view_w / self.full_w, self.col0, self.box_cols, self.cols)
+        rows = span(rect[1], rect[3], page_h, self.oy, self.view_h / self.full_h,
+                    self.row0 + self.shift / self.cell_h, self.box_rows, self.rows)
         return [(col, row) for row in rows for col in cols]
 
     def cell_size_on_page(self, page_w, page_h):
@@ -71,11 +136,12 @@ def page_rows(lines):
     return max(1, lines - 2)
 
 
-def compute(cols, lines, cell, page_size, zoom=1.0, fit_width=False, ox=0.0, oy=0.0):
+def compute(cols, lines, cell, page_size, zoom=1.0, fit_width=False, ox=0.0, oy=0.0, shift=0):
     """Lay out a page in a pane.
 
     cols, lines: pane size in cells, including the bar and the message row.
     cell: (height, width) of a cell in pixels. page_size: (width, height) in points.
+    shift: pixels to move the page down, see Layout.
     """
     rows = page_rows(lines)
     cols = max(1, cols)
@@ -91,7 +157,7 @@ def compute(cols, lines, cell, page_size, zoom=1.0, fit_width=False, ox=0.0, oy=
     box_rows = max(1, min(rows, round(view_h / ch)))
     return Layout(cols, rows, (cols - box_cols) // 2 + 1, (rows - box_rows) // 2 + 1, box_cols, box_rows,
                   full_w, full_h, view_w, view_h,
-                  max(0.0, min(ox, max_ox)), max(0.0, min(oy, max_oy)), max_ox, max_oy, cw, ch)
+                  max(0.0, min(ox, max_ox)), max(0.0, min(oy, max_oy)), max_ox, max_oy, cw, ch, shift)
 
 
 def reveal(at, pan, shown, margin=1 / 3):

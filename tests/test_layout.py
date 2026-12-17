@@ -53,40 +53,84 @@ def test_pan_is_clamped():
     assert lay(ox=0.3, oy=0.3).ox == 0 and lay(ox=0.3, oy=0.3).oy == 0      # nothing to pan when it fits
 
 
-def test_clip_is_the_shown_region_in_points():
-    assert lay().clip(*A4) == pytest.approx((0, 0, 600, 800))
-    v = lay(zoom=4.0, ox=0.5, oy=0.75)
-    assert v.clip(*A4) == pytest.approx((300, 600, 600, 800))
+def shown_part(v, page):
+    """The region of the page in the pane, in points."""
+    x0, _, x1, _ = v.clip(v.bands()[0], *page)
+    first, last = max(0, -v.top), min(v.height, v.rows * v.cell_h - v.top)
+    return x0, first / v.height * page[1], x1, last / v.height * page[1]
 
 
-def test_scale_follows_quality_and_respects_the_pixel_cap():
+def test_the_shown_region_in_points():
+    assert shown_part(lay(), A4) == pytest.approx((0, 0, 600, 800))
+    assert shown_part(lay(zoom=4.0, ox=0.5, oy=0.75), A4) == pytest.approx((300, 600, 600, 800))
+
+
+def test_scale_and_the_pixel_cap():
     v = lay()
-    assert v.scale(*A4, 2.0, 10_000_000) == pytest.approx((2.0, 2.0))       # 600 px shown at 2x
-    assert v.scale(*A4, 2.0, 480_000) == pytest.approx((1.0, 1.0))          # capped at the 1x pixel count
+    assert v.scale(*A4, 2.0) == pytest.approx((2.0, 2.0))                   # 600 px shown at 2x
+    band = v.bands()[0]
+    assert v.quality(band, 2.0, 10_000_000) == 2.0
+    assert v.quality(band, 2.0, 600 * 220) == pytest.approx(1.0, rel=0.03)  # capped
+
+
+VIEWS = [{}, {"zoom": 1.3}, {"zoom": 4.0, "ox": 0.2, "oy": 0.6}, {"fit_width": True}, {"fit_width": True, "oy": 0.21},
+         {"zoom": 0.5}, {"shift": 7}, {"shift": -333}, {"shift": 500}, {"fit_width": True, "oy": 1.0, "shift": -90}]
+
+
+@pytest.mark.parametrize("kw", VIEWS)
+@pytest.mark.parametrize("cell", [(20, 10), (41, 18), (33, 15)])
+@pytest.mark.parametrize("page", [(612, 792), (960, 540), (300, 1500)])
+def test_slices_show_every_row_of_the_page_once(kw, cell, page):
+    v = layout.compute(97, 40, cell, page, **kw)
+    bands, ch, row = v.bands(), cell[0], None
+    assert bands[0].start == 0 and bands[-1].end == v.height
+    assert all(b.start < a.end <= b.start + ch for a, b in zip(bands, bands[1:], strict=False))     # a row in common
+    for s in v.slices():
+        assert s.rows >= 1 and (row is None or s.row == row)              # without a gap or an overlap
+        band = bands[s.band]
+        picture = band.above + band.end - band.start + band.below
+        assert 0 <= s.skip and s.skip + s.rows * ch <= picture            # only what the picture has
+        assert (s.row - 1) * ch - v.top == band.start - band.above + s.skip      # at its place on the page
+        row = s.row + s.rows
+    if v.slices():
+        first = v.slices()[0].row
+        assert first == max(1, v.top // ch + 1) and 0 <= (row - 1) * ch - min(v.top + v.height, v.rows * ch) < ch
+    else:
+        assert v.top >= v.rows * ch or v.top + v.height <= 0
 
 
 @pytest.mark.parametrize("kw", [{}, {"zoom": 1.3}, {"zoom": 4.0, "ox": 0.2, "oy": 0.6}, {"fit_width": True}])
 @pytest.mark.parametrize("cell", [(20, 10), (41, 18), (33, 15)])
-def test_image_has_exactly_the_pixels_of_its_box(kw, cell):
-    """At quality 1 the terminal then shows it pixel for pixel."""
+def test_pictures_have_exactly_the_pixels_of_their_cells(kw, cell):
+    """At quality 1 the terminal then shows them pixel for pixel."""
     page = (612, 792)
     v = layout.compute(97, 40, cell, page, **kw)
-    sx, sy = v.scale(*page, 1.0, 10**9)
-    x0, y0, x1, y1 = v.clip(*page)
-    assert ((x1 - x0) * sx, (y1 - y0) * sy) == pytest.approx((v.box_cols * cell[1], v.box_rows * cell[0]))
+    sx, sy = v.scale(*page, 1.0)
+    for band in v.bands():
+        x0, y0, x1, y1 = v.clip(band, *page)
+        assert (x1 - x0) * sx == pytest.approx(v.box_cols * cell[1])
+        assert (y0 * sy, y1 * sy) == pytest.approx((band.start, band.end))
     assert sx == pytest.approx(sy, rel=0.02)                                # the page keeps its shape
 
 
 @pytest.mark.parametrize("kw", [{}, {"zoom": 2.0, "oy": 0.3}, {"zoom": 4.0, "ox": 0.2, "oy": 0.6},
                                 {"fit_width": True, "oy": 0.5}, {"zoom": 0.5}])
-def test_cell_to_page_matches_the_clip(kw):
+def test_cell_to_page_matches_what_is_shown(kw):
     v = lay(**kw)
-    x0, y0, x1, y1 = v.clip(*A4)
+    x0, y0, x1, y1 = shown_part(v, A4)
     first = v.cell_to_page(v.col0, v.row0, *A4)
     last = v.cell_to_page(v.col0 + v.box_cols - 1, v.row0 + v.box_rows - 1, *A4)
     cw, ch = v.cell_size_on_page(*A4)
     assert first == pytest.approx((x0 + cw / 2, y0 + ch / 2))
     assert last == pytest.approx((x1 - cw / 2, y1 - ch / 2))
+
+
+def test_a_shifted_page():
+    v = lay(shift=200)                                                      # ten rows further down
+    assert v.cell_to_page(40, 10, *A4) is None and v.cell_to_page(40, 11, *A4) == lay().cell_to_page(40, 1, *A4)
+    assert v.to_page(40, 40.5, *A4) is None                                 # below the pane
+    rows = {row for _, row in v.cells_near((100, 590, 200, 900), *A4)}
+    assert rows == {39, 40}
 
 
 def test_cell_to_page_outside_the_box():
@@ -101,7 +145,8 @@ def test_tiny_panes_do_not_break(cols, lines):
     v = lay(cols=cols, lines=lines, zoom=3.0, ox=0.4, oy=0.4)
     assert 1 <= v.box_cols <= max(1, cols) and 1 <= v.box_rows <= max(1, lines - 2)
     assert v.col0 >= 1 and v.row0 >= 1
-    assert all(a <= b for a, b in zip(v.clip(*A4)[:2], v.clip(*A4)[2:], strict=True))
+    x0, y0, x1, y1 = v.clip(v.bands()[0], *A4)
+    assert x0 <= x1 and y0 <= y1 and v.slices()
 
 
 def test_clamp_zoom():

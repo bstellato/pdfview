@@ -1,4 +1,4 @@
-"""Time and size of a page turn's local work: render, PNG encode, bytes to send.
+"""Time and size of a page turn's local work, all its bands together: render, PNG encode, bytes to send.
 
     uv run python bench/bench.py FILE.pdf [FILE.pdf ...] [--cell 41x18] [--pane 97x40] [--pages 8]
 
@@ -10,18 +10,22 @@ import statistics
 import time
 
 from pdfview import layout, viewer
-from pdfview.document import Document
+from pdfview.document import Document, png_size
 
 
 def measure(doc, pages, cols, lines, cell, quality, **render_args):
     rows = []
     for n in pages:
         lay = layout.compute(cols, lines, cell, doc.size(n))
-        pw, ph = doc.size(n)
-        scale = lay.scale(pw, ph, quality, viewer.MAX_PIXELS)
-        start = time.perf_counter()
-        png = doc.render(n, scale, lay.clip(pw, ph), **render_args)
-        rows.append((time.perf_counter() - start, len(png), round(pw * scale[0]) * round(ph * scale[1])))
+        size, seconds, count, pixels = doc.size(n), 0.0, 0, 0
+        for band in lay.bands():
+            q = lay.quality(band, quality, viewer.MAX_PIXELS)
+            start = time.perf_counter()
+            png = doc.render(n, lay.scale(*size, q), lay.clip(band, *size), **render_args)
+            seconds += time.perf_counter() - start
+            width, height = png_size(png)
+            count, pixels = count + len(png), pixels + width * height
+        rows.append((seconds, count, pixels))
     return rows
 
 

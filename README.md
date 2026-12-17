@@ -10,7 +10,8 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
 
 ## Features
 
-- **Fast page turns.** The next ten pages are sent ahead while you read. Scroll fast and
+- **Smooth scrolling** from page to page with the mouse wheel or a trackpad.
+- **Fast page turns.** The next ten pages are sent ahead while you read. Go fast and
   you see rough pages, which sharpen when you stop.
 - **Links.** Click to follow one, Cmd-click to open a web link in the browser, or label
   them all with `f` and type. `Ctrl-o` goes back.
@@ -67,7 +68,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `+` `-` (or `i` `o`), `0` | zoom in, out, reset |
 | `w` | fit width / fit page |
 | `h` `j` `k` `l` | pan; `j`/`k` turn the page at the edge |
-| mouse wheel, trackpad | scroll three rows at a time, as in Neovim, and on to the next page; sideways when the page is wider than the pane |
+| mouse wheel, trackpad | scroll through the pages; sideways when the page is wider than the pane |
 | click | follow a link |
 | Cmd-click | open a web link in the browser |
 | double-click | open the LaTeX source of this spot in the editor |
@@ -182,7 +183,7 @@ forward search may highlight that page's footer.
   far ones are rough and sharpen when you stop. On a slow link, pages you scroll
   past may be skipped.
 - If the screen ever looks wrong, `r` redraws it from scratch. `PDFVIEW_AHEAD=0`
-  turns sending ahead off.
+  turns sending ahead off, and with it the smooth scrolling.
 - `PDFVIEW_QUALITY` sets image pixels per display pixel. The default is 1 on a
   high-density display, where the page then shows pixel for pixel, and 2 otherwise.
 - No text selection on the page itself; use `t`.
