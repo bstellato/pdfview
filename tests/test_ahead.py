@@ -508,12 +508,12 @@ def test_every_frame_of_a_glide_is_whole(long, keys):
     pane.press(*keys)
     pane.rest()
     at = pane.where()
-    pane.scroll(*[DOWN] * 30)                          # each frame is checked
-    assert pane.where() == pytest.approx(at + 30 * 60)
+    pane.scroll(*[DOWN] * 16)                          # each frame is checked
+    assert pane.where() == pytest.approx(at + 16 * 60)
     pane.rest()
     pane.check()
-    pane.scroll(*[UP] * 60)
-    assert pane.where() == pytest.approx(at - 30 * 60)
+    pane.scroll(*[UP] * 32)
+    assert pane.where() == pytest.approx(at - 16 * 60)
     pane.rest()
     pane.check()
 

@@ -36,6 +36,11 @@ def press(keys, hold, every=0.08):
     return {"keys": keys, "hold": hold, "every": every}
 
 
+def swipe(events, hold, every=0.04):
+    """Scroll with the mouse wheel or a trackpad: so many events down, or up when negative."""
+    return press([f"\x1b[<{65 if events > 0 else 64};40;15M"] * abs(events), hold, every)
+
+
 def place(doc, page, box, cols=recorder.COLS, **view):
     """The middle of a box on a page, in cells from the top left corner of the pane."""
     width, height = doc.size(page)
@@ -74,8 +79,8 @@ def storyboard(paper):
         say("go to a page", "4", "0", "g"), press("40", 0, 0.18), press("g", 1.1),
         say("next, previous page", "n", "p"), press("nnnnnnnnn", 1.1, 0.17),
         say("fit the width", "w"), press("w", 1.0),
-        say("scroll, also with the mouse wheel", "j", "k"), press("jj", 0.5, 0.45),
-        say("dark page", "d"), press("d", 1.2), press("kk", 1.0, 0.4), press("d", 0.4),
+        say("scroll from page to page", "mouse wheel", "trackpad"), swipe(14, 0.9),
+        say("dark page", "d"), press("d", 1.2), press("d", 0.4),
         say("search", "/"), press("/", 0), press("Slater", 0.3, 0.09), press("\r", 1.4),
         say("next, previous match", "n", "N"), press("nnn", 0.8, 0.55), press("N", 1.1),
         say("fit the page", "w"), press("w", 0.5),
