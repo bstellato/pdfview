@@ -3,7 +3,7 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
-## Unreleased
+## 0.5.0 (2026-12-17)
 
 - Select text on the page with the mouse: drag over it, and it is on the clipboard when you let go. `Esc` or a click removes the highlight.
 
