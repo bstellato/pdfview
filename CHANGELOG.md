@@ -3,9 +3,10 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
-## Unreleased
+## 0.4.1 (2026-12-17)
 
 - kitty and Ghostty are tested now, on Linux. The README lists [the keys that open a web link](https://github.com/bstellato/pdfview#web-links) in each terminal.
+- pdfview is on PyPI: `uv tool install pdfview` or `pipx install pdfview`, on Linux and macOS.
 
 ## 0.4.0 (2026-12-16)
 
