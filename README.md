@@ -3,7 +3,7 @@
 Read PDFs in the terminal. Made for [Herdr](https://herdr.dev) panes, also with the app
 on another machine.
 
-![pdfview turning pages, searching, following links, and jumping between LaTeX source and PDF in a terminal](https://github.com/user-attachments/assets/f8fac56d-dcf7-4bfa-88cf-6f02b00161ce)
+![pdfview turning pages, scrolling, searching, following links, and jumping between LaTeX source and PDF in a terminal](https://github.com/user-attachments/assets/8d56f22b-81e6-4110-a351-f6cd046f70ab)
 
 <sub>On screen: [Convex Optimization](https://web.stanford.edu/~boyd/cvxbook/) by Boyd and
 Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
@@ -105,7 +105,7 @@ The bar uses Herdr's graphite or paper colors, whichever fits the pane's backgro
 Both use SyncTeX. You need the `synctex` command, which comes with TeX Live and MacTeX, and
 the editor and pdfview must run on the same machine.
 
-![Neovim and pdfview side by side: from a source line to the page, and back with a double-click](https://github.com/user-attachments/assets/9b7c9728-05ae-4664-b7f4-265475d80b0f)
+![Neovim and pdfview side by side: from a source line to the page, and back with a double-click](https://github.com/user-attachments/assets/4f5a07a0-24fa-4dcb-85c9-eba126a26044)
 
 ### Neovim with vimtex
 

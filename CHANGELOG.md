@@ -3,7 +3,7 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
-## Unreleased
+## 0.4.0 (2026-12-16)
 
 - Smooth scrolling: the mouse wheel and the trackpad glide through the document, and one page follows the other. Before, every step jumped by a quarter of the page or turned it. `j` and `k` glide down the page too.
 - The wheel and the trackpad also scroll sideways when the page is wider than the pane.
