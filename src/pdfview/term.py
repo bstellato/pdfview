@@ -2,6 +2,7 @@
 
 Images use the kitty graphics protocol, as PNG: either sent and shown in one
 step (a=T), or uploaded (a=t) and shown later (a=p) with nothing left to send.
+Placing an image again moves it, or shows another part of it.
 Never clear the screen (CLEAR) between an upload and its `place`: that drops
 every image, and the page stays blank (seen in Herdr, 2026-12-15).
 
@@ -73,12 +74,15 @@ def _transmit(control, png):
     return b"".join(out)
 
 
-def image(png, cols, rows, image_id=None):
+def _part(part):
+    return b"x=%d,y=%d,w=%d,h=%d," % part if part else b""
+
+
+def image(png, cols, rows, part=None):
     """A PNG shown at the cursor, scaled into cols x rows cells, cursor left in place.
 
-    With an id the terminal keeps the image, so it can be placed again or deleted by id."""
-    name = b"i=%d," % image_id if image_id else b""
-    return _transmit(b"a=T,f=100," + name + b"c=%d,r=%d,C=1,q=2" % (cols, rows), png)
+    part: the (x, y, width, height) of it to show, in its own pixels."""
+    return _transmit(b"a=T,f=100," + _part(part) + b"c=%d,r=%d,C=1,q=2" % (cols, rows), png)
 
 
 def upload(png, image_id):
@@ -86,11 +90,13 @@ def upload(png, image_id):
     return _transmit(b"a=t,f=100,i=%d,q=2" % image_id, png)
 
 
-def place(image_id, cols, rows, report=False):
-    """Show an uploaded image at the cursor, scaled into cols x rows cells.
+def place(image_id, cols, rows, part=None, report=False):
+    """Show an uploaded image at the cursor, scaled into cols x rows cells, instead of where it was before.
+
+    part: the (x, y, width, height) of it to show, in its own pixels.
 
     With report the terminal says so when it does not have the image: a ("lost", image_id) event."""
-    return b"\x1b_Ga=p,i=%d,c=%d,r=%d,C=1,q=%d\x1b\\" % (image_id, cols, rows, 1 if report else 2)
+    return b"\x1b_Ga=p,i=%d,p=1,%bc=%d,r=%d,C=1,q=%d\x1b\\" % (image_id, _part(part), cols, rows, 1 if report else 2)
 
 
 def receipt(n):

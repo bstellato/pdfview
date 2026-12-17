@@ -1,6 +1,6 @@
 """pdfview: page through a PDF in a terminal that shows kitty-graphics images.
 
-Made for Herdr panes: every page goes out as one compressed PNG (small, also
+Made for Herdr panes: every page goes out as a few compressed PNGs (small, also
 with the app on another machine), and nothing depends on the terminal answering
 a graphics capability query. The bar follows the nvim lualine theme (Herdr
 graphite / paper palettes, picked from the pane's background). Messages and
@@ -10,7 +10,8 @@ typing go in the row below it, as in nvim.
   <count> g / Enter    go to page         g / G         first / last page
   + i                  zoom in            - o           zoom out
   w                    fit width / page   0             reset zoom
-  h j k l / arrows     pan (j/k turn the page at the edge); the wheel scrolls a few rows
+  h j k l / arrows     pan (j/k turn the page at the edge)
+  wheel, trackpad      scroll, from page to page
   click                follow a link      f             label the links, type a label
   double-click         open the LaTeX source of this spot in the editor (SyncTeX)
   Cmd-click            open a web link (Ctrl-click in some terminals)
@@ -35,6 +36,8 @@ Environment:
   PDFVIEW_TRACE=file   log time and bytes of every image sent
 """
 import contextlib
+import itertools
+import math
 import os
 import re
 import select
@@ -47,22 +50,28 @@ import tty
 from dataclasses import dataclass
 
 from . import layout, remote, statusline, synctex, term, toc
-from .document import hint_labels
+from .document import hint_labels, png_size
 
 MAX_PNG = 2_500_000   # Herdr drops images somewhere between 3 and 8 MB
 MAX_PIXELS = 6_000_000
 ZOOM_STEP = 1.25
 WHEEL_ROWS, WHEEL_COLUMNS = 3, 6      # per wheel event, as in Neovim
 SWIPE_SECONDS = 0.2   # wheel events closer together than this are one swipe, which goes one way
-CACHE_SIZE = 40
+CACHE_SIZE = 120
 HELD_BYTES = MAX_PNG  # images kept in the terminal, together: Herdr lost earlier ones after a large one
+HELD_PIXELS = 60_000_000  # and their pixels: kitty and Ghostty drop images above 320 MB, at 4 bytes each
 HELD_SECONDS = 120    # do not count on older ones: the app may have reconnected, and they are not sent again
 DOUBLE_SECONDS = 0.4  # two clicks closer together than this are a double-click
 FLIP_SECONDS = 0.3    # turns closer together than this are flipping, not reading
-DRAFT = 0.5           # quality of a page drawn while flipping, relative to the normal one
-AHEAD = 10            # pages sent ahead in the direction of reading; beyond the next one, rough ones
+GLIDE = 0.11          # the view follows a scroll in this many seconds, for 63% of the way
+FRAME = 1 / 60        # seconds between two pictures of a glide
+# How a picture is drawn: (quality relative to the normal one, few colors). Sharp, for scrolling, for flipping.
+LEVELS = ((1.0, False), (1.0, True), (0.5, True))
+AHEAD = 10            # pages sent ahead in the direction of reading: the next one sharp, up to
+CLEAR = 3             # this one in few colors, and then rough ones
 WINDOW = 100_000      # image bytes on their way before more has to wait: a key press queues up behind them
 ANSWER_SECONDS = 3.0  # no receipt for this long: the terminal does not answer
+SLOW = 0.5e-6         # seconds per image byte from which a picture sent during a glide would make it stutter
 QUIT_COMMANDS = ("q", "q!", "qa", "wq", "x")
 _DARK = statusline.PALETTES["dark"]
 GRAPHITE = (statusline.rgb(_DARK["base00"]), statusline.rgb(_DARK["base05"]))
@@ -93,12 +102,37 @@ class Trace:
                             + " ".join(f"{k}={v:.1f}" for k, v in values.items()) + "\n")
 
 
+@dataclass(frozen=True)
+class View:
+    """What a picture shows: the arguments of Document.render. The same view is the same picture."""
+    page: int
+    scale: tuple
+    clip: tuple
+    colors: tuple | None
+    query: str
+    hit: int | None
+    hints: bool
+    mark: tuple | None
+    rough: bool
+    margin: tuple
+
+
 @dataclass
 class Held:
     """An image the terminal has in memory."""
     id: int
     size: int              # bytes
+    shape: tuple           # width and height in pixels
     sent: float            # when, on the viewer's clock
+
+    @property
+    def share(self):
+        return share(self.size, self.shape)
+
+
+def share(size, shape):
+    """How much of the room for images in the terminal one takes, between 0 and 1."""
+    return max(size / HELD_BYTES, shape[0] * shape[1] / HELD_PIXELS)
 
 
 def write_all(data):
@@ -141,19 +175,24 @@ class Viewer:
         self.rows = None                 # what each line of it shows; None: the page is on screen
         self.picked = None               # the heading last jumped to
         self.swipe = (None, 0.0)         # the last wheel event that counted: (sideways, time)
-        self.pull = 0                    # rows the wheel went past the edge of the page: < 0 upwards
+        self.pull = 0.0                  # pixels the view is past the edge of the page: < 0 above it
+        self.lag = 0.0                   # pixels from there to what the screen shows, while it glides
+        self.framed = 0.0                # when it last showed something else
+        self.scrolling = False           # the last move was a scroll, not a jump or a page turn
+        self.spare = False               # there is time for something else before the next frame
         self.hit = None                  # (page, index) of the match last gone to
         self.mark = None                 # (page, box) of the source line an editor asked for
         self.mailbox = None              # where editors ask, while the viewer runs
         self.hints = None                # typed label prefix while link labels are shown
         self.back, self.forward = [], []  # jump history: (page, oy)
-        self.lay = None                  # layout of the last draw, for mouse clicks
+        self.lays = []                   # (page, layout) of the pages on screen, for mouse clicks
         self.cache = {}
         self.inp = term.Input()
         self.force_draw = False
         self.ahead = os.environ.get("PDFVIEW_AHEAD", "1") != "0"
-        self.held = {}                   # png -> Held: images the terminal has, oldest first
-        self.shown = None                # the png on screen
+        self.held = {}                   # View -> Held: images the terminal has, oldest first
+        self.shown = {}                  # View -> where on screen, and which part of it
+        self.last_bottom = b""           # the two rows below the page, as last written
         self.next_id = 1
         self.screen = None               # pane and cell size of the last draw; None: redraw from scratch
         self.drafted = False             # the page on screen is a rough version
@@ -166,96 +205,157 @@ class Viewer:
         self.receipts = 0                # the last number used
         self.answers = False             # the terminal sends receipts
         self.answer_at = 0.0             # when one was last asked for or came in
+        self.trip = math.inf             # seconds until an answer, with nothing to carry
+        self.cost = 0.0                  # seconds that the link and the terminal take for an image byte
         self.trace = Trace(os.environ.get("PDFVIEW_TRACE"))
         self.shown_title = None
 
     # --- layout and rendering --------------------------------------------
-    def layout(self):
+    def page_layout(self, n, oy=0.0, shift=0):
         cols, lines = self.term_size()
-        lay = layout.compute(cols, lines, self.cell, self.doc.size(self.page), self.zoom, self.fit_width,
-                             self.ox, self.oy)
+        return layout.compute(cols, lines, self.cell, self.doc.size(n), self.zoom, self.fit_width, self.ox, oy, shift)
+
+    def layout(self):
+        lay = self.page_layout(self.page, self.oy)
         self.ox, self.oy = lay.ox, lay.oy
         return lay
+
+    def apart(self):
+        """Pixels from the end of a page to the start of the next one: a pane, and a row between them."""
+        return (layout.page_rows(self.term_size()[1]) + 1) * self.cell[0]
+
+    def moved(self, way):
+        """The place `way` pixels below the current one: (page, oy, pull), and how far that really is.
+
+        Less than `way` at the ends of the document. The page is the one that fills most of the pane."""
+        n, oy, pull, rest = self.page, self.oy, self.pull, 0.0
+        y = None
+        while True:
+            lay = self.page_layout(n, oy)
+            last = lay.max_oy * lay.full_h
+            y = lay.oy * lay.full_h + pull + way if y is None else y
+            pull = min(y, 0.0) + max(y - last, 0.0)
+            if (n == 1 and pull < 0) or (n == self.doc.pages and pull > 0):
+                pull, rest = 0.0, pull
+            if abs(pull) <= self.apart() / 2:
+                return n, max(0.0, min(y, last)) / lay.full_h, pull, way - rest
+            n += 1 if pull > 0 else -1
+            before = self.page_layout(n, 1.0)
+            y = pull - self.apart() if pull > 0 else before.max_oy * before.full_h + self.apart() + pull
+
+    def in_view(self):
+        """(page, layout) of what the screen shows now: one page, or two that meet."""
+        n, oy, pull, _ = self.moved(self.lag)
+        lays = [(n, self.page_layout(n, oy, -round(pull)))]
+        if pull > 0:
+            lays.append((n + 1, self.page_layout(n + 1, 0.0, self.apart() - round(pull))))
+        elif pull < 0:
+            lays.insert(0, (n - 1, self.page_layout(n - 1, 1.0, -self.apart() - round(pull))))
+        return [(n, lay) for n, lay in lays if lay.slices()]
 
     def page_colors(self):
         """(paper, ink) for a dark page: the pane's colors, or graphite in a light pane."""
         return (self.bg, self.fg) if statusline.is_dark(self.bg) else GRAPHITE
 
-    def view(self, lay, q, rough=False):
-        """What Document.render needs for this view at quality q; also its key in the cache."""
-        size = self.doc.size(self.page)
-        colors = self.page_colors() if self.dark else None
-        mark = self.mark[1] if self.mark and self.mark[0] == self.page else None
-        hit = self.hit[1] if self.hit and self.hit[0] == self.page else None
-        return (self.page, lay.scale(*size, q, MAX_PIXELS), lay.clip(*size), colors, self.query, hit,
-                self.hints is not None, mark, rough)
+    def view(self, n, lay, band, level=0):
+        """What to render for a band of page n, at one of LEVELS."""
+        size, (part, rough) = self.doc.size(n), LEVELS[level]
+        q = part * lay.quality(band, quality(self.cell), MAX_PIXELS)
+        margin = (round(band.above * q), round(band.below * q), self.bg)
+        return View(n, lay.scale(*size, q), lay.clip(band, *size), self.page_colors() if self.dark else None,
+                    self.query, self.hit[1] if self.hit and self.hit[0] == n else None,
+                    self.hints is not None and n == self.page,
+                    self.mark[1] if self.mark and self.mark[0] == n else None, rough, margin)
 
-    def ready(self, lay, rough=False):
-        """The PNG for the current view when the terminal has it already, else None."""
-        q = quality(self.cell)
-        png = self.cache.get(self.view(lay, q * DRAFT if rough else q, rough))
-        return png if png and self.fresh(png) else None
+    def best(self, views):
+        """The sharpest of these views that the terminal has, or None."""
+        return next((view for view in views if self.fresh(view)), None)
 
-    def render(self, lay, draft=False):
-        """PNG for the current view, from the cache when possible; None if the page cannot be drawn."""
-        q = quality(self.cell)
-        if draft:
-            sharp = self.ready(lay)
-            if sharp:
-                return sharp                          # already in the terminal: nothing is cheaper
-            q *= DRAFT
+    def render(self, view):
+        """The PNG for a view, from the cache when possible; None if the page cannot be drawn."""
+        if view in self.cache:
+            return self.cache[view]
+        smaller = 1.0
         while True:
-            view = self.view(lay, q, draft)
-            if view in self.cache:
-                return self.cache[view]
+            above, below, color = view.margin
             try:
-                png = self.doc.render(*view)
+                png = self.doc.render(view.page, tuple(s * smaller for s in view.scale), view.clip, view.colors,
+                                      view.query, view.hit, view.hints, view.mark, view.rough,
+                                      (round(above * smaller), round(below * smaller), color))
             except Exception:  # noqa: BLE001 - a page PDFium cannot draw must not end the session
                 return None
-            if len(png) <= MAX_PNG or q < 0.4:
+            if len(png) <= MAX_PNG or smaller < 0.2:
                 while len(self.cache) >= CACHE_SIZE:
                     self.cache.pop(next(iter(self.cache)))
                 self.cache[view] = png
                 return png
-            q *= 0.7                                  # too heavy for Herdr: render coarser
+            smaller *= 0.7                            # too heavy for Herdr: render coarser
+
+    def beyond(self, way):
+        """The bands after those in view, downwards (1) or upwards (-1): (page, layout, band), nearest first."""
+        n, lay = self.in_view()[0 if way < 0 else -1]
+        seen = [s.band for s in lay.slices()]
+        while True:
+            bands = lay.bands()
+            rest = bands[max(seen) + 1:] if way > 0 else bands[:min(seen)][::-1]
+            yield from ((n, lay, band) for band in rest)
+            n += way
+            if not 1 <= n <= self.doc.pages:
+                return
+            lay = self.page_layout(n)
+            seen = [-1 if way > 0 else len(lay.bands())]
 
     def wanted(self):
-        """Pages worth having in the terminal, most useful first: (page, rough)."""
-        near = [(self.page + self.heading, False), (self.page - self.heading, False)]
+        """Views worth having in the terminal, most useful first, each with the rougher ones that would do."""
+        def level(piece, best):
+            return [self.view(*piece, k) for k in range(best + 1)]
+
         if self.in_contents:                          # the page of the selected heading, once the cursor rests
             heading = self.contents.target()
-            return [(heading.page, False)] if heading and not self.moving() else []
-        if not self.ahead:
-            return near
-        far = [(self.page + self.heading * i, True) for i in range(1, AHEAD + 1)]
-        if self.moving():                             # a sharp page now would hold up the next turn
-            return far if self.answers else []
-        return [near[0], *far, near[1]]
+            if heading and not self.moving():
+                lay = self.page_layout(heading.page)
+                yield from (level((heading.page, lay, lay.bands()[s.band]), 0) for s in lay.slices())
+            return
+        # Near: to the end of what the next page turn shows. Behind: a pane.
+        near = [(n, lay, band) for n, lay, band in self.ahead_of_view(1)
+                if n == self.page or self.heading < 0 or band.start < lay.rows * lay.cell_h]
+        behind = itertools.islice(self.beyond(-self.heading), math.ceil(self.layout().rows / layout.BAND_ROWS))
+        if self.moving() or self.lag:                 # a sharp page now would hold up the next turn
+            if self.ahead and self.answers:
+                yield from (level(p, self.passing()) for p in near)
+                yield from (level(p, 2) for p in self.ahead_of_view(AHEAD))
+            return
+        yield from (level(p, 0) for p in near)
+        yield from (level(p, 0) for p in behind)
+        if self.ahead:
+            yield from (level(p, 1 if abs(p[0] - self.page) <= CLEAR else 2) for p in self.ahead_of_view(AHEAD))
+
+    def ahead_of_view(self, pages):
+        """The bands that come next in the direction of reading, up to so many pages from this one."""
+        return itertools.takewhile(lambda p: abs(p[0] - self.page) <= pages, self.beyond(self.heading))
 
     def preload(self):
-        """While idle, render the pages around this one and send them to the terminal.
+        """While idle, render what comes next and send it to the terminal.
 
         A turn then only has to name the image: no rendering and no transfer.
         Returns True when it did something, so there may be more to do."""
         if self.hints is not None or self.busy():
             return False
-        page, oy, near = self.page, self.oy, [self.shown]
-        try:
-            for n, rough in self.wanted():
-                if 1 <= n <= self.doc.pages:
-                    self.page, self.oy = n, 0.0
-                    before = next(reversed(self.cache), None)
-                    png = self.render(self.layout(), rough)
-                    if png and self.ahead and self.clock() - self.active_at < HELD_SECONDS:    # else nobody reads
-                        near.append(png)
-                        if self.upload(png, near):
-                            return True
-                    if next(reversed(self.cache), None) != before:
-                        return True                   # one page per idle tick
-            return False
-        finally:
-            self.page, self.oy = page, oy
-            self.layout()
+        near = list(self.shown)
+        for views in itertools.islice(self.wanted(), CACHE_SIZE):      # more would push each other out, forever
+            have = self.best(views)
+            if have:
+                near.append(have)
+                continue
+            view, known = views[-1], views[-1] in self.cache
+            png = self.render(view)
+            if png and self.ahead and self.clock() - self.active_at < HELD_SECONDS:    # else nobody reads
+                near.append(view)
+                if self.upload(view, png, near):
+                    return True
+            if png and not known:
+                return True                           # one picture per idle tick
+        return False
 
     # --- what is on its way to the terminal --------------------------------
     def ask_receipt(self, size):
@@ -267,6 +367,11 @@ class Viewer:
 
     def receipt(self, n):
         """Everything up to question n has arrived."""
+        took = self.clock() - self.answer_at
+        if list(self.flight) == [n]:                  # it had the link for itself
+            self.trip = min(self.trip, took)
+            if self.flight[n] > 5000:
+                self.cost = (self.cost + (took - self.trip) / self.flight[n]) / 2
         self.answers, self.answer_at = True, self.clock()
         self.flight = {k: size for k, size in self.flight.items() if k > n}
 
@@ -274,7 +379,8 @@ class Viewer:
         """True while so much is on its way that another image would only make key presses wait longer."""
         if self.flight and self.clock() - self.answer_at > ANSWER_SECONDS:
             self.flight, self.answers = {}, False     # the app is gone, or this terminal never answers
-        return self.answers and sum(self.flight.values()) > WINDOW
+        # Every frame of a glide waits for what was sent before it: then only one picture at a time.
+        return self.answers and sum(self.flight.values()) > (0 if self.lag else WINDOW)
 
     def settle(self):
         """Wait for receipts still to come: whoever reads the keyboard next would take them for keys."""
@@ -283,84 +389,65 @@ class Viewer:
             self.apply((self.read(0.1) or ([], []))[1])
 
     # --- images in the terminal -------------------------------------------
-    def make_room(self, size, keep):
-        """Free the oldest held images not in keep until size more bytes fit. Returns whether they do.
+    def make_room(self, pngs, keep):
+        """Free the oldest held images not in keep until these fit. Returns whether they do.
 
         Frees nothing when that would not be enough: two neighbors could otherwise evict each other forever."""
-        excess = sum(h.size for h in self.held.values()) + size - HELD_BYTES
-        spare = [png for png in self.held if png not in keep]
-        if excess > sum(self.held[png].size for png in spare):
+        excess = sum(h.share for h in self.held.values()) + sum(share(len(p), png_size(p)) for p in pngs) - 1
+        spare = [view for view in self.held if view not in keep]
+        if excess > sum(self.held[view].share for view in spare):
             return False
-        for png in spare:
+        for view in spare:
             if excess <= 0:
                 break
-            excess -= self.held[png].size
-            self.write(term.free(self.held.pop(png).id))
+            excess -= self.held[view].share
+            self.write(term.free(self.held.pop(view).id))
         return True
 
-    def hold(self, png):
-        self.held[png] = Held(self.next_id, len(png), self.clock())
-        self.next_id += 1
-        return self.held[png].id
-
-    def fresh(self, png):
-        """The held image for png, if the terminal can be trusted to still have it."""
-        held = self.held.get(png)
-        return held if held and self.clock() - held.sent < HELD_SECONDS else None
+    def fresh(self, view):
+        """The held image for a view, if the terminal can be trusted to still have it."""
+        held = self.held.get(view)
+        return held if held and (view in self.shown or self.clock() - held.sent < HELD_SECONDS) else None
 
     def lost(self, image_id):
-        """The terminal no longer has this image. Returns True when that left the page blank."""
-        png = next((p for p, h in self.held.items() if h.id == image_id), None)
-        if png is None:
+        """The terminal no longer has this image. Returns True when that left a hole on screen."""
+        view = next((v for v, h in self.held.items() if h.id == image_id), None)
+        if view is None:
             return False
-        del self.held[png]
+        del self.held[view]
         self.forget_hidden()                          # the others may be gone too
-        if png != self.shown:
-            return False
-        self.shown = None
-        return True
+        return self.shown.pop(view, None) is not None
 
     def forget_hidden(self):
         """Stop counting on images that are not on screen: they may not survive a reconnect."""
-        for png in [p for p in self.held if p != self.shown]:
-            self.write(term.free(self.held.pop(png).id))
+        for view in [v for v in self.held if v not in self.shown]:
+            self.write(term.free(self.held.pop(view).id))
 
-    def upload(self, png, keep):
+    def send(self, view, png):
+        """The bytes that give the terminal an image, and have it say when it has arrived."""
+        old = self.held.pop(view, None)
+        self.held[view] = Held(self.next_id, len(png), png_size(png), self.clock())
+        self.next_id += 1
+        return (term.free(old.id) if old else b"") + term.upload(png, self.held[view].id) + self.ask_receipt(len(png))
+
+    def upload(self, view, png, keep):
         """Send an image ahead of time. Returns False when the terminal has it or there is no room."""
-        if self.fresh(png) or png == self.shown:
-            return False
-        if png in self.held:
-            self.write(term.free(self.held.pop(png).id))
-        if not self.make_room(len(png), keep):
+        if self.fresh(view) or view in self.shown or not self.make_room([png], keep):
             return False
         self.trace.lap()
-        self.write(term.upload(png, self.hold(png)) + self.ask_receipt(len(png)))
-        self.trace.log("ahead", self.page, kB=len(png) / 1000, write_ms=self.trace.lap())
+        self.write(self.send(view, png))
+        self.trace.log("ahead", view.page, kB=len(png) / 1000, write_ms=self.trace.lap())
         return True
 
-    def show(self, png, lay):
-        """The bytes that put png on screen in place of the image shown now."""
-        box = lay.box_cols, lay.box_rows
-        if not self.ahead:
-            self.shown = png
-            return term.image(png, *box)
-        if png == self.shown:
-            return b""
-        out, old, held = b"", self.held.get(self.shown), self.fresh(png)
-        if held:
-            out = term.place(held.id, *box, report=True)
-        else:
-            if png in self.held:
-                out = term.free(self.held.pop(png).id)
-            if not self.make_room(len(png), [self.shown]):
-                self.forget_hidden()                  # a page to read comes first
-            out += term.image(png, *box, self.hold(png)) + self.ask_receipt(len(png))
-        before, self.shown = self.shown, png
-        if not old:
-            return out
-        if sum(h.size for h in self.held.values()) > HELD_BYTES:
-            return out + term.free(self.held.pop(before).id)
-        return out + term.unplace(old.id)             # last, so the pane is never empty
+    def show(self, places):
+        """The bytes that show these places, {view: (row, col, cols, rows, part)}, and nothing else.
+
+        New ones first, so the pane is never empty."""
+        out = [term.move(*place[:2]) + term.place(self.held[view].id, *place[2:], report=True)
+               for view, place in places.items() if self.shown.get(view) != place]
+        out += [term.unplace(self.held[view].id) for view in self.shown if view not in places and view in self.held]
+        self.shown = places
+        return b"".join(out)
 
     # --- drawing ----------------------------------------------------------
     def status(self):
@@ -402,49 +489,119 @@ class Viewer:
         """True until the keys have rested for a moment."""
         return self.clock() - self.turned_at < FLIP_SECONDS
 
+    def glide(self):
+        """Move what the screen shows closer to where the view is. Quick at first, then ever slower."""
+        now = self.clock()
+        self.lag *= math.exp(-min(now - self.framed, 3 * FRAME) / GLIDE)
+        if abs(self.lag) < 0.5:
+            self.lag = 0.0
+        self.framed, self.spare = now, True
+
+    def passing(self):
+        """The level of what is sent while things move."""
+        return 1 if self.scrolling and self.cost < SLOW else 2
+
+    def choose(self, n, lay, band, draft):
+        """The view to show for a band now: a rough one while things move, or the best that is there."""
+        views = [self.view(n, lay, band, level) for level in range(len(LEVELS))]
+        have = self.best(views)
+        if have and (draft or have == views[0]):
+            return have, views[0]
+        if draft:
+            return views[self.passing() if abs(self.lag) < self.apart() else 2], views[0]
+        return views[0], views[0]
+
     def draw(self):
         """Draw the page and the two rows below it.
 
         A rough page comes first when pages go by quickly, or when the terminal has only that one.
         When the link cannot keep up, only the bar changes: the page follows once there is
-        room, and pages passed in the meantime are never sent."""
+        room, and pages passed in the meantime are never sent. A glide never waits: what is
+        missing stays empty for a moment."""
         if self.title() != self.shown_title:
             self.shown_title = self.title()
             self.write(term.title(self.shown_title))
         if self.in_contents:
             self.draw_contents()
             return
-        lay = self.layout()
-        draft = self.moving() and (self.quick or bool(self.ready(lay, rough=True)))
-        self.trace.lap()
-        png = self.render(lay, draft)
-        render_ms, known = self.trace.lap(), self.fresh(png)
+        gliding = bool(self.lag)
+        if gliding:
+            self.glide()
+        self.layout()
+        lays = self.in_view()
+        slices = [(n, lay, lay.bands()[s.band], s) for n, lay in lays for s in lay.slices()]
         screen = (self.term_size(), self.cell)
-        self.late = draft and not known and png != self.shown and screen == self.screen and self.busy()
-        if self.late:
+        new_screen = not self.ahead or screen != self.screen
+        if new_screen:                                # it is cleared below, and that drops the held images too
+            self.held, self.shown, self.linked = {}, {}, []
+        draft = gliding or self.moving() and (self.quick or self.scrolling or any(
+            self.best([self.view(n, lay, band, k) for k in (1, 2)]) for n, lay, band, _ in slices))
+        self.trace.lap()
+        places, pngs, waiting, sharp = {}, {}, False, True
+        for n, lay, band, s in slices:
+            view, best = self.choose(n, lay, band, draft)
+            if not self.fresh(view):
+                if draft and not new_screen and (self.busy() or gliding and pngs):
+                    waiting = True
+                    continue
+                if not draft and pngs and not new_screen:      # sharpen one after another: a key press may come
+                    view = self.best([self.view(n, lay, band, k) for k in (1, 2)]) or view
+            if not self.fresh(view):
+                png = self.render(view)
+                if not png:
+                    self.msg = "could not render this page"
+                    continue
+                pngs[view] = png
+            sharp &= view == best
+            places[view] = lay, s
+        render_ms = self.trace.lap()
+        self.late = waiting
+        if waiting and not gliding:
             self.draw_status()
             return
-        self.lay = lay
-        self.drafted = draft and bool(png) and png != self.cache.get(self.view(lay, quality(self.cell)))
-        out = [term.SYNC_BEGIN]
-        if not self.ahead or not png or screen != self.screen:
-            out += [term.DELETE_IMAGES, term.CLEAR]   # this drops the held images too
-            self.held.clear()
-            self.screen, self.shown, known = screen, None, None
-            self.linked = []
+        self.lays, self.drafted = lays, gliding or not sharp       # after a glide, the links are still to come
+        out = []
+        if new_screen:
+            out += [term.DELETE_IMAGES, term.CLEAR]
+            self.screen = screen
         elif self.rows is not None:
-            out += [term.move(row, 1) + term.CLEAR_LINE for row in range(1, lay.rows + 1)]
+            out += [term.move(row, 1) + term.CLEAR_LINE for row in range(1, lays[0][1].rows + 1)]
         self.rows = None
-        out.append(self.link_cells(self.web_links(lay) if png and not self.drafted else []))
-        if png:
-            out += [term.move(lay.row0, lay.col0), self.show(png, lay)]
+        out.append(self.link_cells([] if self.drafted or not places else self.web_links()))
+        if pngs and self.ahead:
+            if not self.make_room(pngs.values(), {*self.shown, *places}):
+                self.forget_hidden()                  # a page to read comes first
+                pngs.update({view: self.render(view) for view in places if view not in self.held})
+            out += [self.send(view, png) for view, png in pngs.items()]
+        where = {}
+        for view, (lay, s) in places.items():
+            shape = png_size(pngs[view]) if view in pngs else self.held[view].shape
+            where[view] = s.row, lay.col0, lay.box_cols, s.rows, self.part(shape, lay, s)
+        if self.ahead:
+            out.append(self.show(where))
         else:
-            self.msg = "could not render this page"
-        out += [self.bottom(), term.SYNC_END]
-        self.write(b"".join(out))
+            out += [term.move(*place[:2]) + term.image(pngs[view], *place[2:]) for view, place in where.items()]
+        bottom = self.bottom()
+        if not gliding or bottom != self.last_bottom:
+            out.append(bottom)
+        self.last_bottom = bottom
+        if any(out):                                  # the last frames of a glide move by less than a pixel
+            self.write(b"".join([term.SYNC_BEGIN, *out, term.SYNC_END]))
+        if sum(held.share for held in self.held.values()) > 1:
+            self.forget_hidden()
         self.active_at = self.clock()
-        self.trace.log("draft" if self.drafted else "place" if known else "send", self.page, render_ms=render_ms,
-                       kB=sum(len(o) for o in out) / 1000, write_ms=self.trace.lap())
+        self.trace.log("glide" if gliding else "draft" if self.drafted else "send" if pngs else "place", self.page,
+                       render_ms=render_ms, kB=sum(len(o) for o in out) / 1000, write_ms=self.trace.lap())
+
+    @staticmethod
+    def part(shape, lay, s):
+        """The (x, y, width, height) that a slice shows of an image of this shape, in pixels of the image."""
+        width, height = shape
+        band, (start, across) = lay.bands()[s.band], lay.across
+        kx, ky = width / across, height / (band.above + band.end - band.start + band.below)
+        x, y = round((lay.left - start) * kx), round(s.skip * ky)
+        w, h = round(lay.box_cols * lay.cell_w * kx), round(s.rows * lay.cell_h * ky)
+        return x, y, min(w, width - x), min(h, height - y)
 
     def draw_contents(self):
         """The table of contents in place of the page. The terminal keeps the page's image, so closing is instant."""
@@ -452,9 +609,8 @@ class Viewer:
         height = layout.page_rows(lines)
         out = [term.SYNC_BEGIN]
         if self.rows is None:
-            held = self.held.get(self.shown)
-            out.append(term.unplace(held.id) if held else term.DELETE_IMAGES)
-            self.shown, self.linked, self.drafted, self.late = None, [], False, False
+            out.append(self.show({}) if self.ahead else term.DELETE_IMAGES)
+            self.linked, self.drafted, self.late = [], False, False
         rows = self.contents.lines(cols, height, self.section(), statusline.is_dark(self.bg))
         before = self.rows if self.rows and self.rows[0] == (cols, height) else [None] * (height + 1)
         out += [term.move(n, 1) + row.encode() + term.CLEAR_LINE
@@ -464,26 +620,28 @@ class Viewer:
         self.write(b"".join(out))
         self.active_at = self.clock()
 
-    def slack(self, lay):
+    def slack(self, n, lay):
         """How far beside a link a click may land, in page points: half a cell."""
-        return 0.5 * max(lay.cell_size_on_page(*self.doc.size(self.page)))
+        return 0.5 * max(lay.cell_size_on_page(*self.doc.size(n)))
 
-    def web_links(self, lay):
+    def web_links(self):
         """The cells where a click finds a link that leaves the document, as runs (row, col, length, uri)."""
-        size, slack, best = self.doc.size(self.page), self.slack(lay), {}
-        for link in self.doc.links(self.page):
-            for cell in lay.cells_near(link.rect, *size):
-                d = link.distance(*lay.cell_to_page(*cell, *size))
-                if d <= slack and (cell not in best or d < best[cell][0]):
-                    best[cell] = d, link.uri
         runs = []
-        for (col, row), (_, uri) in sorted(best.items(), key=lambda item: item[0][::-1]):
-            if not uri:
-                continue
-            if runs and runs[-1][0] == row and runs[-1][1] + runs[-1][2] == col and runs[-1][3] == uri:
-                runs[-1][2] += 1
-            else:
-                runs.append([row, col, 1, uri])
+        for n, lay in self.lays:
+            size, slack, best = self.doc.size(n), self.slack(n, lay), {}
+            for link in self.doc.links(n):
+                for cell in lay.cells_near(link.rect, *size):
+                    at = lay.cell_to_page(*cell, *size)
+                    d = link.distance(*at) if at else slack + 1
+                    if d <= slack and (cell not in best or d < best[cell][0]):
+                        best[cell] = d, link.uri
+            for (col, row), (_, uri) in sorted(best.items(), key=lambda item: item[0][::-1]):
+                if not uri:
+                    continue
+                if runs and runs[-1][0] == row and runs[-1][1] + runs[-1][2] == col and runs[-1][3] == uri:
+                    runs[-1][2] += 1
+                else:
+                    runs.append([row, col, 1, uri])
         return runs
 
     def link_cells(self, runs):
@@ -505,10 +663,34 @@ class Viewer:
         return bar if lines < 2 else bar + term.move(lines, 1) + statusline.message(status, cols).encode()
 
     def draw_status(self):
-        self.write(self.bottom())
+        self.last_bottom = self.bottom()
+        self.write(self.last_bottom)
 
     # --- actions ----------------------------------------------------------
+    def still(self):
+        """Nothing glides, and no other page shows: what follows is a jump."""
+        self.pull = self.lag = 0.0
+        self.scrolling = False
+
+    def slide(self, way):
+        """The view went `way` pixels down: let the screen follow."""
+        if not self.lag:
+            self.framed = self.clock() - FRAME        # the first step is due now
+        self.lag = self.lag - way if self.ahead else 0.0
+        self.scrolling = True
+        if way:
+            self.heading = 1 if way > 0 else -1
+
+    def pan(self, step):
+        """Move down the page by a part of it, not past its edges."""
+        lay, at = self.layout(), self.oy
+        self.oy += step
+        self.layout()
+        way, self.pull = (self.oy - at) * lay.full_h - self.pull, 0.0
+        self.slide(way)
+
     def goto(self, n, top=0.0):
+        self.still()
         n = max(1, min(n, self.doc.pages))
         if n != self.page:
             self.heading = -1 if n == self.page - 1 else 1
@@ -555,6 +737,7 @@ class Viewer:
             self.msg = "no more jumps"
             return
         dst.append((self.page, self.oy))
+        self.still()
         self.page, self.oy = src.pop()
 
     def follow(self, link):
@@ -569,9 +752,7 @@ class Viewer:
     def wheel(self, way, sideways=False):
         """One wheel event, down or right (1), up or left (-1): a few rows or columns.
 
-        No hand moves in a straight line, so a swipe keeps the direction it started in.
-        At the edge of the page, it takes a quarter of the pane to turn it: a swipe on a trackpad
-        is many events, and would skip pages otherwise."""
+        No hand moves in a straight line, so a swipe keeps the direction it started in."""
         self.hints, self.count = None, ""
         was_sideways, at = self.swipe
         if sideways != was_sideways and self.clock() - at < SWIPE_SECONDS:
@@ -582,39 +763,32 @@ class Viewer:
             self.ox += way * WHEEL_COLUMNS * lay.cell_w / lay.full_w
             self.layout()                             # clamp the pan
             return
-        if (self.oy < lay.max_oy - 1e-6) if way > 0 else (self.oy > 1e-6):
-            self.pull = 0
-            self.oy += way * WHEEL_ROWS * lay.cell_h / lay.full_h
-            self.layout()                             # clamp the pan
-            return
-        self.pull = way * WHEEL_ROWS + (self.pull if self.pull * way > 0 else 0)
-        if abs(self.pull) >= lay.rows / 4:
-            self.pull = 0
-            self.goto(self.page + way, top=0.0 if way > 0 else 1.0)
-            self.layout()
+        self.page, self.oy, self.pull, far = self.moved(way * WHEEL_ROWS * lay.cell_h)
+        self.slide(far)
 
     def click(self, mouse):
         """A click follows a link; a double-click beside links opens the source."""
         before, self.clicked = self.clicked, None
-        at = self.lay and self.lay.to_page(mouse.x, mouse.y, *self.doc.size(self.page))
+        hits = [(n, lay, lay.to_page(mouse.x, mouse.y, *self.doc.size(n))) for n, lay in self.lays]
+        n, lay, at = next((hit for hit in hits if hit[2]), (None, None, None))
         if not at:
             return
-        link = self.doc.link_at(self.page, *at, slack=self.slack(self.lay))
+        link = self.doc.link_at(n, *at, slack=self.slack(n, lay))
         if link:
             self.follow(link)
         elif before and self.clock() - before[0] < DOUBLE_SECONDS and max(abs(mouse.x - before[1]),
                                                                           abs(mouse.y - before[2])) <= 1:
-            self.open_source(*at)
+            self.open_source(n, *at)
         else:
             self.clicked = self.clock(), mouse.x, mouse.y
 
-    def open_source(self, x, y):
+    def open_source(self, n, x, y):
         """Open the line of LaTeX that made this spot in the editor (SyncTeX backward search)."""
-        at = self.doc.view_to_typeset(self.page, x, y)
+        at = self.doc.view_to_typeset(n, x, y)
         try:
             if not at:
                 raise ValueError("SyncTeX cannot find the source on a rotated page")
-            file, line = synctex.backward(self.doc.path, self.page, *at)
+            file, line = synctex.backward(self.doc.path, n, *at)
             synctex.open_editor(file, line)
             self.msg = f"{os.path.basename(file)}:{line}"
         except ValueError as e:
@@ -644,7 +818,7 @@ class Viewer:
             return
         self.contents = self.contents or toc.Contents(self.doc.outline())
         self.contents.open(self.section(), layout.page_rows(self.term_size()[1]))
-        self.in_contents = True
+        self.in_contents, self.lag = True, 0.0        # nothing glides behind it
 
     def contents_key(self, k, mouse):
         """A key or a mouse event while the table of contents is on screen."""
@@ -708,6 +882,7 @@ class Viewer:
         if text.isdigit():
             self.jump(int(text))
         elif re.fullmatch(r"\d+%", text):
+            self.still()
             self.zoom = layout.clamp_zoom(int(text[:-1]) / 100)
         elif text in ("h", "help"):
             self.pager(__doc__)
@@ -754,7 +929,7 @@ class Viewer:
             elif mouse.button == 0 and not mouse.press and self.hints is None:
                 self.click(mouse)                          # act on release of the left button
             return True
-        self.pull = 0
+        self.scrolling = False
         if self.hints is not None:
             return self.hint_key(k)
         if k.isdigit() and (self.count or k != "0"):
@@ -793,12 +968,16 @@ class Viewer:
         elif k == "G":
             self.jump(self.doc.pages)
         elif k in ("+", "=", "i"):
+            self.still()
             self.zoom = layout.clamp_zoom(self.zoom * ZOOM_STEP)
         elif k in ("-", "o"):
+            self.still()
             self.zoom = layout.clamp_zoom(self.zoom / ZOOM_STEP)
         elif k == "0":
+            self.still()
             self.zoom, self.ox, self.oy = 1.0, 0.0, 0.0
         elif k == "w":
+            self.still()
             self.fit_width, self.oy = not self.fit_width, 0.0
         elif k == "d":
             self.dark = not self.dark
@@ -806,12 +985,12 @@ class Viewer:
             if self.oy >= lay.max_oy - 1e-6 and self.page < self.doc.pages:
                 self.goto(self.page + 1)
             else:
-                self.oy += step
+                self.pan(step)
         elif k in ("k", "\x1b[A"):
             if self.oy <= 1e-6 and self.page > 1:
                 self.goto(self.page - 1, top=1.0)
             else:
-                self.oy -= step
+                self.pan(-step)
         elif k == "l":
             self.ox += step
         elif k == "h":
@@ -872,7 +1051,7 @@ class Viewer:
         return changed
 
     def state(self):
-        return (self.page, self.zoom, self.ox, self.oy, self.fit_width, self.dark, self.doc.mtime,
+        return (self.page, self.zoom, self.ox, self.oy, self.pull, self.lag, self.fit_width, self.dark, self.doc.mtime,
                 self.query, self.hit, self.mark, self.hints is not None,
                 self.in_contents and self.contents.state())
 
@@ -888,8 +1067,13 @@ class Viewer:
             self.quick, self.turned_at = self.moving(), self.clock()
         if changed or turned or (self.late and not self.busy()):
             self.force_draw = False
-            return "draw"
+            if not self.lag or self.frame_due():
+                return "draw"
+            return None                               # the next frame of the glide shows it
         return "status" if keys else None
+
+    def frame_due(self):
+        return self.clock() - self.framed >= FRAME - 0.001
 
     def idle(self):
         """Work for a quiet moment. Returns 'draw' when the page must be redrawn, 'more' when there is
@@ -901,6 +1085,11 @@ class Viewer:
                 return "draw"
             except ValueError:
                 return None                           # the file is mid-write: try again next tick
+        if self.lag:
+            if self.frame_due():
+                return "draw"
+            spare, self.spare = self.spare, False     # right after a frame there is time for one picture
+            return "more" if spare and self.preload() else None
         if (self.drafted or self.late) and not self.moving():
             return None if self.busy() else "draw"
         return "more" if self.preload() else None
@@ -909,6 +1098,8 @@ class Viewer:
         """Seconds to wait for input before the next idle(), given what the last one returned."""
         if action:
             return 0.0
+        if self.lag:
+            return max(0.0, self.framed + FRAME - self.clock())
         if self.moving():
             return max(0.01, self.turned_at + FLIP_SECONDS - self.clock())
         return 1.0
@@ -961,7 +1152,8 @@ class Viewer:
                     wait = self.pause(action)
                 else:
                     action = self.handle(*got)
-                    wait = 0.0 if self.answers else 0.15     # with receipts, idle work never gets in the way
+                    # With receipts, idle work never gets in the way.
+                    wait = self.pause(None) if self.lag else 0.0 if self.answers else 0.15
                     if action == "quit":
                         return
                 got = None

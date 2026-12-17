@@ -1,10 +1,15 @@
 """Sending pages ahead, checked against a model of the terminal's image memory."""
+import base64
+import io
+import itertools
 import random
 import re
 
 import pdfgen
 import pytest
-from test_keys import Fake
+from conftest import decode
+from PIL import Image, ImageChops, ImageStat
+from test_keys import DOWN, LEFT, RIGHT, UP, Fake
 
 from pdfview import term, viewer
 from pdfview.document import Document
@@ -14,7 +19,8 @@ class Screen:
     """Keeps images the way kitty and Ghostty do: clearing the screen drops every one, shown or not."""
 
     def __init__(self):
-        self.images, self.shown, self.loading = {}, {}, None
+        self.images, self.shown, self.loading = {}, {}, None      # id -> PNG, id -> (row, column, what was asked)
+        self.cursor = (1, 1)
         self.sent = 0                                 # bytes of image data so far
         self.replies = []                             # events the viewer has yet to hear about
         self.lossy = False
@@ -24,9 +30,12 @@ class Screen:
         self.images, self.shown, self.lossy = {}, {}, True
 
     def write(self, data):
-        for m in re.finditer(rb"\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\|\x1b\[2J", data):
+        for m in re.finditer(rb"\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\|\x1b\[2J|\x1b\[(\d+);(\d+)H", data):
             if m.group(0) == b"\x1b[2J":
                 self.images, self.shown = {}, {}
+                continue
+            if m.group(3):
+                self.cursor = int(m.group(3)), int(m.group(4))
                 continue
             control = dict(kv.split(b"=") for kv in m.group(1).split(b","))
             if b"a" not in control or control[b"a"] in b"tT":
@@ -35,7 +44,8 @@ class Screen:
                 self.replies.append(("receipt", int(control[b"i"]) - term.RECEIPT))
             elif control[b"a"] == b"p":
                 if control[b"i"] in self.images:
-                    self.shown[control[b"i"]] = control[b"c"], control[b"r"]
+                    asked = {k.decode(): int(v) for k, v in control.items() if k != b"a"}
+                    self.shown[control[b"i"]] = *self.cursor, asked
                 else:
                     self.replies.append(("lost", int(control[b"i"])))
             elif control[b"d"] == b"A":
@@ -53,9 +63,20 @@ class Screen:
         self.sent += len(payload)
         if control[b"m"] == b"0":
             (first, parts), self.loading = self.loading, None
-            self.images[first[b"i"]] = b"".join(parts)
-            if first[b"a"] == b"T":
-                self.shown[first[b"i"]] = first[b"c"], first[b"r"]
+            assert first[b"a"] == b"t"
+            self.images[first[b"i"]] = base64.b64decode(b"".join(parts))
+
+    def paint(self, cols, rows, cell, k, background):
+        """What the pane shows, with k pixels for every display pixel."""
+        out = Image.new("RGB", (cols * cell[1] * k, rows * cell[0] * k), background)
+        for image_id, (row, col, c) in self.shown.items():
+            image = Image.open(io.BytesIO(self.images[image_id])).convert("RGB")
+            assert c["x"] + c["w"] <= image.width and c["y"] + c["h"] <= image.height, "a part outside the image"
+            part = image.crop((c["x"], c["y"], c["x"] + c["w"], c["y"] + c["h"]))
+            size = c["c"] * cell[1] * k, c["r"] * cell[0] * k
+            out.paste(part if part.size == size else part.resize(size),
+                      ((col - 1) * cell[1] * k, (row - 1) * cell[0] * k))
+        return out
 
 
 class Pane(Fake):
@@ -64,6 +85,7 @@ class Pane(Fake):
     def __init__(self, doc, answers=True, **kw):
         super().__init__(doc, **kw)
         self.screen, self.answers = Screen(), answers
+        self.drawn = {}                               # whole pages to compare with
         self.v.write = self.screen.write
         self.v.answers = answers
         self.v.draw()
@@ -86,30 +108,77 @@ class Pane(Fake):
 
     def rest(self):
         self.now += viewer.FLIP_SECONDS
-        for _ in range(40):
+        for _ in range(2000):
             self.now += 0.01
             self.hear()
             action = self.v.idle()
             if action == "draw":
                 self.v.draw()
-            elif action is None:
+            elif action is None and not self.v.lag:
                 return
         raise AssertionError("idle work never ends")
 
     def check(self, sharp=True):
-        """One image on screen: the current view, at full quality unless told otherwise."""
-        import base64
-        if self.v.in_contents:
-            assert not self.screen.shown and self.v.rows
+        """The pane shows what it should, or about that when it need not be sharp yet."""
+        v = self.v
+        if v.in_contents:
+            assert not self.screen.shown and v.rows
             return
-        assert len(self.screen.shown) == 1
-        (image_id, box), = self.screen.shown.items()
-        lay = self.v.layout()
-        assert box == (b"%d" % lay.box_cols, b"%d" % lay.box_rows)
-        if sharp:
-            assert base64.b64decode(self.screen.images[image_id]) == self.v.render(lay)
-        held = {b"%d" % h.id for h in self.v.held.values()}
+        k, cell, doc = round(viewer.quality(v.cell)), v.cell, v.doc
+        background = v.bg
+        rows = v.layout().rows
+        shown = self.screen.paint(self.size[0], rows, cell, k, background)
+        lays = v.in_view()
+        assert {view.page for view in v.shown} == {n for n, _ in lays}
+        for n, lay in lays:
+            w, h = doc.size(n)
+            x0, _, x1, _ = lay.clip(lay.bands()[0], w, h)
+            example = next(view for view in v.shown if view.page == n)
+            args = (n, lay.scale(w, h, k), (x0, 0, x1, h), example.colors, example.query, example.hit, example.hints,
+                    example.mark)
+            if args not in self.drawn:
+                self.drawn[args] = decode(doc.render(*args))
+            page = self.drawn[args]
+            top, bottom = max(0, lay.top), min(rows * cell[0], lay.top + lay.height)
+            left = (lay.col0 - 1) * cell[1] * k
+            x, width = (lay.left - lay.across[0]) * k, lay.box_cols * cell[1] * k
+            want = page.crop((x, (top - lay.top) * k, x + width, (bottom - lay.top) * k))
+            got = shown.crop((left, top * k, left + width, bottom * k))
+            difference = ImageChops.difference(want, got)
+            if sharp:                                 # PDFium rounds a little differently when it draws a part
+                assert max(high for _, high in difference.getextrema()) <= 16, \
+                    f"page {n} is not sharp: {difference.getextrema()}"
+            part = (bottom - top) / (rows * cell[0])
+            assert part * sum(ImageStat.Stat(difference).mean) < 6, f"page {n} looks wrong"
+            edge = 0 if sharp else 4                  # a rough picture may end a pixel early or late
+            shown.paste(background, (left - edge, max(0, top * k - edge), left + width + edge, bottom * k + edge))
+        around = {color for _, color in shown.getcolors(1 << 24)}      # nothing but the pane around the pages
+        assert all(max(abs(a - b) for a, b in zip(color, background, strict=True)) <= 12 for color in around), around
+        held = {b"%d" % h.id for h in v.held.values()}
         assert held == set(self.screen.images) or (self.screen.lossy and held > set(self.screen.images))
+
+    def scroll(self, *keys, gap=1 / 60, check=True):
+        """Wheel events, with the frames of the glide between them, until it rests."""
+        tops = []
+        for k in [*keys, None]:
+            if k and self.v.handle([k]) == "draw":
+                self.v.draw()
+            end = self.now + (gap if k else 3)
+            while self.now < end - 1e-6 and (k or self.v.lag):
+                self.now += min(1 / 240, end - self.now)
+                if self.v.idle() == "draw":
+                    self.v.draw()
+                    if check and not self.v.late:
+                        self.check(sharp=False)
+                    tops.append(self.where())
+                self.hear()
+        return tops
+
+    def where(self):
+        """How far down the document the screen is, in pixels; all pages must have the same size."""
+        n, oy, pull, _ = self.v.moved(self.v.lag)
+        lay = self.v.page_layout(n)
+        return (n - 1) * (lay.max_oy * lay.full_h + self.v.apart()) + oy * lay.full_h + pull
 
 
 @pytest.fixture
@@ -137,32 +206,42 @@ def test_the_old_page_goes_only_after_the_new_one_is_up(pane):
     pane.v.write = out.append
     pane.press("n")
     out = b"".join(out)
-    assert re.findall(rb"\x1b_Ga=(\w)", out) == [b"p", b"d"] and term.CLEAR not in out
+    assert re.findall(rb"\x1b_Ga=(\w)", out) == [b"p"] * 4 + [b"d"] * 4 and term.CLEAR not in out      # four bands
 
 
 def test_random_keys_always_end_on_the_right_sharp_page(sample, monkeypatch):
     monkeypatch.setattr(viewer, "WINDOW", 4000)       # the sample's pages are small
+    wheel = DOWN, DOWN, UP, UP, LEFT, RIGHT
     for seed in range(16):
         rng = random.Random(seed)
         pane = Pane(Document(sample), answers=seed % 4 > 0)
         for _ in range(60):
             what = rng.random()
             if what < 0.7:
-                pane.press(rng.choice("nnnnppjjkkiowd0gGch\r") if rng.random() < 0.95 else "r",
-                           after=rng.choice([0.05, 0.05, 1]), hear=rng.random() < 0.5)
+                key = rng.choice([*"nnnnppjjkkiowd0gGch\r", *wheel * 2]) if rng.random() < 0.95 else "r"
+                pane.press(*[key] * (rng.randrange(1, 12) if key in wheel else 1),
+                           after=rng.choice([0.01, 0.05, 1]), hear=rng.random() < 0.5)
                 if pane.v.in_contents and rng.random() < 0.3:
                     pane.press("q")
-                if pane.screen.lossy and not pane.screen.shown and not pane.v.in_contents:
-                    # blank until the terminal says why
-                    pane.hear() if pane.answers else pane.press("r")
+                if pane.v.lag:
+                    pane.now += viewer.FRAME
+                    pane.v.draw()                     # what was pressed in a glide shows with the next frame
+                if pane.screen.lossy and not pane.answers and len(pane.screen.shown) < len(pane.v.shown):
+                    pane.press("r")
+                for _ in range(3 if pane.screen.lossy and pane.answers else 0):
+                    pane.hear()                       # bands are missing until the terminal says so,
+                    if pane.v.lag:
+                        pane.v.draw()                 # and in a glide until the next frame
                 if pane.v.late:
-                    assert pane.v.busy() and len(pane.screen.shown) == 1
+                    assert pane.v.flight or pane.v.lag
                 else:
                     pane.check(sharp=not pane.v.drafted)
                 if rng.random() < 0.3:
                     pane.v.idle() != "draw" or pane.v.draw()
             elif what < 0.73:
                 pane.press("q") if pane.v.in_contents else None
+                pane.v.still()
+                pane.hear()                           # else the next page may already show, with nothing to place
                 pane.screen.lose()
                 pane.press("n" if pane.v.page < 5 else "p")
                 pane.press("r") if not pane.answers else pane.rest()
@@ -177,7 +256,7 @@ def test_random_keys_always_end_on_the_right_sharp_page(sample, monkeypatch):
             else:
                 pane.size = rng.choice([(120, 41), (97, 40), (60, 20)])
                 pane.v.draw()
-                pane.check(sharp=not pane.v.drafted)
+                pane.v.late or pane.check(sharp=not pane.v.drafted)
 
 
 def test_flipping_draws_rough_pages_then_the_sharp_one(pane):
@@ -189,10 +268,12 @@ def test_flipping_draws_rough_pages_then_the_sharp_one(pane):
     pane.check(sharp=False)
     assert pane.v.idle() != "draw"                    # the keys have not rested yet
     pane.now += viewer.FLIP_SECONDS + 0.01
-    assert pane.v.idle() == "draw"
     before = pane.screen.sent
-    pane.v.draw()
-    pane.check()
+    while pane.v.idle() == "draw":                    # band after band
+        pane.v.draw()
+        pane.check(sharp=not pane.v.drafted)
+        if pane.v.drafted:
+            pane.hear()
     assert not pane.v.drafted and 0 < rough < 0.6 * (pane.screen.sent - before)
 
 
@@ -225,22 +306,21 @@ def test_old_or_unfocused_images_are_not_trusted(pane):
     before = pane.screen.sent
     pane.v.handle([], [("focus", False)])
     pane.v.handle([], [("focus", True)])
-    assert len(pane.v.held) == 1                      # only the page on screen
+    assert set(pane.v.held) == set(pane.v.shown)      # only the page on screen
     pane.rest()
-    assert pane.screen.sent > before and len(pane.v.held) >= 3
+    assert pane.screen.sent > before and len(pages_held(pane)) >= 3
 
 
 def test_held_images_stay_under_the_limit(sample, monkeypatch):
     pane = Pane(Document(sample))
-    size = max(len(p) for p in pane.v.held)
+    size = sum(h.size for h in pane.v.held.values())
     monkeypatch.setattr(viewer, "AHEAD", 2)
     monkeypatch.setattr(viewer, "HELD_BYTES", int(2.2 * size))
     for key in "nnnpp":
         pane.press(key)
         pane.rest()                                   # would never end if two pages kept evicting each other
         pane.check()
-        held = [h.size for h in pane.v.held.values()]
-        assert sum(held) <= 2.2 * size or len(held) == 1
+        assert sum(h.size for h in pane.v.held.values()) <= 2.2 * size
 
 
 def test_contents_take_the_page_away_and_bring_it_back_for_free(pane):
@@ -267,7 +347,7 @@ def test_reload_and_pager_start_from_scratch(pane):
     for key in "rt":
         pane.press(key)
         pane.check()
-        assert len(pane.screen.images) == 1
+        assert len(pane.screen.images) == 4
 
 
 # --- several pages ahead, and receipts -------------------------------------------
@@ -282,7 +362,7 @@ def long(tmp_path):
 
 def pages_held(pane):
     """{page: rough} of what the terminal has."""
-    return {view[0]: view[-1] for view, png in pane.v.cache.items() if png in pane.v.held}
+    return {view.page: view.rough for view in pane.v.held}
 
 
 def test_a_burst_after_a_rest_is_all_in_the_terminal(long):
@@ -361,10 +441,9 @@ def test_a_lost_image_is_sent_again(pane):
     pane.hear()
     pane.check()
     assert not pane.v.lost(12345)                     # an image freed in the meantime
-    hidden = next(h.id for p, h in pane.v.held.items() if p == pane.v.shown)
     pane.rest()
-    other = next(h.id for p, h in pane.v.held.items() if h.id != hidden)
-    assert not pane.v.lost(other) and len(pane.v.held) == 1
+    hidden = next(h.id for view, h in pane.v.held.items() if view not in pane.v.shown)
+    assert not pane.v.lost(hidden) and set(pane.v.held) == set(pane.v.shown)
 
 
 def test_receipts_are_taken_in_before_less_reads_the_keyboard(pane):
@@ -395,8 +474,10 @@ def test_ahead_can_be_turned_off(sample, monkeypatch):
     fake.keys("n")
     fake.v.draw()
     out = fake.written()
-    assert out.count(b"\x1b_Ga=T,f=100,c=") == 2 and b"a=t" not in out and b"a=p" not in out
+    assert out.count(b"\x1b_Ga=T,f=100,x=0,y=") == 8 and b"a=t" not in out and b"a=p" not in out
     assert out.count(term.CLEAR) == 2 and fake.v.held == {}
+    fake.keys(DOWN)
+    assert fake.v.lag == 0 and fake.v.pull == 60       # no glide either: every frame would be sent again
 
 
 def test_trace(sample, monkeypatch, tmp_path):
@@ -416,3 +497,158 @@ def test_write_all_finishes_short_writes(monkeypatch):
     monkeypatch.setattr(viewer.os, "write", lambda fd, data: got.append(bytes(data[:3])) or len(got[-1]))
     viewer.write_all(b"0123456789")
     assert b"".join(got) == b"0123456789"
+
+
+# --- scrolling ------------------------------------------------------------------
+def test_a_scroll_glides_to_its_end_and_never_back(pane):
+    pane.rest()
+    tops = pane.scroll(*[DOWN] * 10)
+    assert tops == sorted(tops) and len(tops) > 40 and tops[-1] == pytest.approx(10 * 60)
+    steps = [b - a for a, b in zip(tops, tops[1:], strict=False)]
+    assert max(steps) < 60                            # no frame moves as far as one wheel event
+    tops = pane.scroll(*[UP] * 10)
+    assert tops == sorted(tops, reverse=True) and tops[-1] == pytest.approx(0)
+
+
+@pytest.mark.parametrize("keys", ["", "w", "+", "-", "wd", "www+"])
+def test_every_frame_of_a_glide_is_whole(long, keys):
+    pane = Pane(long, page=8)
+    pane.press(*keys)
+    pane.rest()
+    at = pane.where()
+    pane.scroll(*[DOWN] * 16)                          # each frame is checked
+    assert pane.where() == pytest.approx(at + 16 * 60)
+    pane.rest()
+    pane.check()
+    pane.scroll(*[UP] * 32)
+    assert pane.where() == pytest.approx(at - 16 * 60)
+    pane.rest()
+    pane.check()
+
+
+def test_pages_of_different_shapes_meet(tmp_path):
+    path = tmp_path / "mixed.pdf"
+    sizes = [(600, 800), (800, 600), (300, 1200), (600, 800)]
+    path.write_bytes(pdfgen.build([dict(text=[(40, 100, 20, f"Page {n}")], size=size)
+                                   for n, size in enumerate(sizes, 1)]))
+    for keys in ("", "w"):
+        pane = Pane(Document(str(path)))
+        pane.press(*keys)
+        pane.rest()
+        for way in (DOWN, UP):
+            pages = {pane.v.page}
+            for _ in range(16):
+                pane.scroll(*[way] * 11, check=False)
+                pane.v.late or pane.check(sharp=False)
+                pages.add(pane.v.page)
+            assert pages == {1, 2, 3, 4}
+            pane.rest()
+            pane.check()
+
+
+def test_a_glide_after_a_rest_sends_nothing_at_first(long):
+    pane = Pane(long, page=8)
+    pane.press("w")
+    pane.rest()
+    sent, idle = pane.screen.sent, pane.v.preload
+    pane.v.preload = lambda: False
+    pane.scroll(*[DOWN] * 8)
+    assert pane.screen.sent == sent                   # what comes next was there already
+    pane.v.preload = idle
+    pane.scroll(*[DOWN] * 60, check=False)
+    assert pane.screen.sent > sent                    # and while it glides, more comes
+
+
+def test_one_picture_at_a_time_is_on_its_way_while_it_glides(long):
+    pane = Pane(long)
+    pane.rest()
+    pane.v.handle([DOWN] * 8)
+    pane.v.draw()
+    while pane.v.lag:                                 # the terminal never confirms
+        pane.now += 1 / 60
+        if pane.v.idle() == "draw":
+            pane.v.draw()
+        assert len(pane.v.flight) <= 1
+        pane.v.idle()
+
+
+def test_a_glide_does_not_wait_for_a_busy_link(long, monkeypatch):
+    monkeypatch.setattr(viewer, "WINDOW", 500)
+    pane = Pane(long)
+    pane.v.flight, pane.v.answer_at = {99: 10_000}, pane.now
+    pane.v.handle([DOWN] * 8)
+    pane.now += 1 / 60
+    pane.v.draw()
+    assert pane.v.late and pane.v.lag and pane.screen.shown         # page 2 is missing, page 1 moves
+    pane.v.receipt(99)
+    assert pane.v.handle([], []) in ("draw", None)
+    pane.scroll()
+    pane.rest()
+    pane.check()
+
+
+def test_links_come_back_after_a_glide_for_both_pages(tmp_path):
+    path = tmp_path / "links.pdf"
+    path.write_bytes(pdfgen.build([dict(links=[((72, y, 172, y + 16), ("uri", f"https://example.org/{n}"))])
+                                   for n, y in ((1, 700), (2, 60))]))
+    pane = Pane(Document(str(path)))
+    pane.rest()
+    assert [run[3] for run in pane.v.linked] == ["https://example.org/1"] * 2
+    pane.v.handle([DOWN])
+    pane.v.draw()
+    assert pane.v.linked == []
+    pane.scroll(*[DOWN] * 5)
+    pane.rest()
+    assert {run[3] for run in pane.v.linked} == {"https://example.org/1", "https://example.org/2"}
+    for row, col, _, uri in pane.v.linked:
+        pane.press(f"\x1b[<0;{col};{row}M", f"\x1b[<0;{col};{row}m")
+        assert pane.v.url == uri
+
+
+def test_a_slow_link_gets_rough_pictures_while_it_glides(long):
+    pane = Pane(long)
+    pane.v.trip, pane.v.cost, pane.v.flight, size = 0.02, 0.0, {}, 100_000
+    for seconds, level in ((0.03, 1), (0.22, 2), (0.22, 2), (0.02, 2), (0.02, 1)):     # 20 ms is the way there
+        pane.v.flight = {7: size}
+        pane.v.answer_at = pane.now
+        pane.now += seconds
+        pane.v.receipt(7)
+        pane.v.scrolling = True
+        assert pane.v.passing() == level, (seconds, pane.v.cost)
+    cost = pane.v.cost
+    pane.v.flight = {8: size, 9: size}                # two at once say nothing about the link
+    pane.now += 5
+    pane.v.receipt(8)
+    assert pane.v.cost == cost
+
+
+@pytest.mark.parametrize("zoom,most", [("w+", 0), ("w++++", 0), ("w++++++", 4)])
+def test_going_sideways_sends_next_to_nothing(long, zoom, most):
+    """Else all pictures change at once, and a terminal may show the edges between them."""
+    pane = Pane(long)
+    pane.press(*zoom)
+    pane.rest()
+    for way in (RIGHT, LEFT):
+        at, sent = pane.v.ox, []
+        for i in range(60):
+            before = pane.screen.sent
+            pane.press(way, after=0.02)
+            if i % 6 == 0:
+                pane.check(sharp=not most)
+            sent.append(pane.screen.sent > before)
+        assert pane.v.ox != at and sum(sent) <= most
+        pane.rest()
+        pane.check()
+
+
+@pytest.mark.parametrize("keys", ["w", "w++", "w++++", "w++++++++"])
+def test_a_long_document_at_high_zoom(long, keys):
+    """The terminal has room for what it gets, and the idle work ends, though there is more to prepare than fits."""
+    pane = Pane(long, size=(139, 40))
+    pane.press(*keys)
+    pane.rest()                                       # fails when it never ends
+    if len(keys) < 6:                                 # else the page to compare with is too large for Pillow
+        pane.check()
+    assert sum(4 * width * height for width, height in (h.shape for h in pane.v.held.values())) < 320e6
+    views = [views[0] for views in itertools.islice(pane.v.wanted(), 5)]
+    assert all(map(pane.v.fresh, views))              # the nearest ones are there

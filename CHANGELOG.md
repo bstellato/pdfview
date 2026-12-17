@@ -5,7 +5,9 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 
 ## Unreleased
 
-- The mouse wheel and the trackpad scroll three rows at a time instead of a quarter of the page, and a swipe no longer skips pages. They also scroll sideways when the page is wider than the pane.
+- Smooth scrolling: the mouse wheel and the trackpad glide through the document, and one page follows the other. Before, every step jumped by a quarter of the page or turned it. `j` and `k` glide down the page too.
+- The wheel and the trackpad also scroll sideways when the page is wider than the pane.
+- On a slow link, a page turn no longer waits for one large image: pages go out in bands of ten rows.
 
 ## 0.3.1 (2026-12-16)
 

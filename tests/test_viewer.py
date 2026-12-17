@@ -132,14 +132,17 @@ def click(col, row):
     return f"\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m"
 
 
-def test_starts_and_draws_one_step_png(view):
-    view.expect_output(b"\x1b_Ga=T,f=100,i=", b",c=60,r=40,C=1,q=2,m=")
+PLACED = rb"\x1b_Ga=p,i=(\d+),p=1,x=0,y=\d+,w=\d+,h=\d+,c=%d,r=%d,C=1,q=1\x1b\\"
+
+
+def test_starts_and_draws_bands(view):
+    view.expect_output(b"\x1b_Ga=t,f=100,i=", term.SYNC_END)
     first = view.buf[:view.buf.index(term.SYNC_END)]             # pages sent ahead may follow at any moment
-    assert first.count(b"\x1b_Ga=T,") == 1 and b"a=t," not in first and b"a=p," not in first
+    assert re.findall(PLACED % (60, 10), first) == [b"1", b"2", b"3", b"4"] and first.count(b"\x1b_Ga=t,") == 4
 
 
 def test_page_turns(view):
-    view.send("n").expect(" 2:5 ").expect_output(b"\x1b_Ga=T,f=100")
+    view.send("n").expect(" 2:5 ").expect_output(b"\x1b_Ga=p,")
     view.send("p").expect(" 1:5 ")
     view.send("G").expect(" 5:5 ")
     view.send("3g").expect(" 3:5 ")
@@ -174,8 +177,10 @@ def test_hints(view):
 
 
 def test_wheel_scrolls_pages(view):
-    view.send("\x1b[<65;40;20M" * 4).expect(" 2:5 ")
-    view.send("\x1b[<64;40;20M" * 4).expect(" 1:5 ")
+    view.send("\x1b[<65;40;20M" * 14).expect(" 2:5 ").settle()
+    frames = view.buf[view.mark:].split(term.SYNC_BEGIN)[1:]
+    assert sum(b"\x1b_Ga=p," in frame for frame in frames) > 5       # how many depends on the machine
+    view.send("\x1b[<64;40;20M" * 14).expect(" 1:5 ")
 
 
 def test_command_line_and_search(view):
@@ -208,7 +213,7 @@ def test_missing_file_exits_cleanly(tmp_path):
 def test_resize_redraws_at_the_new_size(view):
     view.mark = len(view.buf)
     view.resize(22, 60)                       # 20 rows of page: the 3:4 page becomes 30x20 cells
-    view.expect_output(b"\x1b_Ga=T,f=100,i=", b",c=30,r=20,C=1,q=2,m=")
+    view.expect_output(b",c=30,r=10,C=1,q=1\x1b\\")
     view.send("n").expect_output(b"\x1b[21;1H", b"\x1b[22;1H")     # the bar and the messages moved along
 
 
@@ -232,7 +237,7 @@ def test_text_pager_and_back(view):
     start = len(view.buf)
     view.send("t").expect_raw(b"Page 1 heading", b"see page four")
     assert b"\x1b[?1006l" in view.buf[view.mark:]                 # mouse reporting off while less runs
-    view.send("q").expect_output(b"\x1b[?1000h", b"\x1b_Ga=T,f=100")   # back: mouse on, page redrawn
+    view.send("q").expect_output(b"\x1b[?1000h", b"\x1b_Ga=p,")        # back: mouse on, page redrawn
     view.send("n").expect(" 2:5 ")                                # and keys work again
     assert b"\x1b[?1049" not in view.buf[start:]                  # never on the shell's screen in between
 
@@ -316,11 +321,12 @@ def test_title_names_the_file(view):
 
 
 def test_next_page_is_sent_ahead_and_then_only_placed(view):
-    view.expect_output(b"\x1b_Ga=t,f=100,i=2,q=2,m=")            # page 2, while page 1 is read
+    view.expect_output(b"\x1b_Ga=t,f=100,i=8,q=2,m=")            # page 2, while page 1 is read
     view.settle()
-    view.send("n").expect(" 2:5 ").expect_output(b"\x1b_Ga=p,i=2,c=60,r=40,C=1,q=1\x1b\\")
-    turn = view.buf[view.mark:view.buf.index(b"\x1b[?2026l", view.mark)]
-    assert b"\x1b_Ga=T" not in turn and b"\x1b[2J" not in turn and len(turn) < 1500
+    view.send("n").expect(" 2:5 ").expect_output(term.SYNC_END)
+    turn = view.buf[view.mark:view.buf.index(term.SYNC_END, view.mark)]
+    assert re.findall(PLACED % (60, 10), turn) == [b"5", b"6", b"7", b"8"]
+    assert b"\x1b_Ga=t" not in turn and b"\x1b[2J" not in turn and len(turn) < 1500
 
 
 def test_a_receipt_that_comes_after_quitting_does_not_reach_the_shell(view):
@@ -351,7 +357,7 @@ def test_an_editor_shows_a_line(view, sample, state):
     place = Place(4, (72, 130, 300, 142), "main.tex:12")
     view.mark = len(view.buf)
     assert remote.post(sample, place) == 1
-    view.expect(" 4:5 ", "main.tex:12").expect_output(b"\x1b_Ga=T,f=100")
+    view.expect(" 4:5 ", "main.tex:12").expect_output(b"\x1b_Ga=t,f=100")
     view.send("\x0f").expect(" 1:5 ")
     view.send("q")
     assert view.exited() and view.code == 0 and remote.post(sample, place) == 0

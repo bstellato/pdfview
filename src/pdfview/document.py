@@ -79,13 +79,30 @@ def png_encode(image):
             + chunk(b"IDAT", zlib.compress(raw_rows, 3)) + chunk(b"IEND", b""))
 
 
-def png_rough(image):
-    """An image in 16 colors: a third of the bytes, for a page that is only passing by."""
+def png_size(png):
+    """Width and height of a PNG, from its header."""
+    return struct.unpack(">II", png[16:24])
+
+
+def few_colors(image):
+    """An image in 15 colors, and room for one more: a third of the bytes, for a page that is only passing by."""
     # This method keeps the paper's exact color; the faster octree shifts it, and the page would flicker.
-    few = image.quantize(16, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE)
-    out = io.BytesIO()
-    few.save(out, "PNG", compress_level=6)
-    return out.getvalue()
+    return image.quantize(15, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE)
+
+
+def with_margin(image, above, below, color):
+    """Add empty rows around an image. One in few colors gets this one too; a gray one gets a gray as bright as it."""
+    size, palette = (image.width, above + image.height + below), None
+    if image.mode == "P":
+        palette = (image.getpalette() + [0] * 45)[:45] + list(color)
+        color = 15
+    else:
+        color = Image.new("RGB", (1, 1), color).convert(image.mode).getpixel((0, 0))
+    out = Image.new(image.mode, size, color)
+    out.paste(image, (0, above))
+    if palette:
+        out.putpalette(palette)
+    return out
 
 
 class Document:
@@ -153,7 +170,7 @@ class Document:
     def size(self, n):
         """Width and height of the page as displayed, in points."""
         if n not in self._sizes:
-            self._sizes[n] = self.page(n).get_size()
+            self._sizes[n] = self.pdf.get_page_size(n - 1)      # without reading the whole page
         return self._sizes[n]
 
     def _to_view(self, n, x, y):
@@ -300,13 +317,15 @@ class Document:
         return None
 
     # --- rendering ------------------------------------------------------------
-    def render(self, n, scale, clip, colors=None, query="", hit=None, hints=False, mark=None, rough=False):
+    def render(self, n, scale, clip, colors=None, query="", hit=None, hints=False, mark=None, rough=False,
+               margin=None):
         """PNG bytes of a page region.
 
         scale: pixels per point, one number or (across, down). clip: x0, y0, x1, y1 in view space.
         colors: (paper, ink) RGB tuples to recolor white and black, or None.
         query: text whose matches are highlighted. hit: index of the match to show darker. hints: draw link labels.
         mark: one more rectangle (view space) to highlight, or None. rough: few colors, few bytes.
+        margin: (pixels above, pixels below, color) to add around the page, or None.
         """
         self.close_idle_pages()
         w, h = self.size(n)
@@ -325,7 +344,7 @@ class Document:
             return ((r[0] - x0) * sx, (r[1] - y0) * sy, (r[2] - x0) * sx, (r[3] - y0) * sy)
 
         if hints:
-            self._label([to_px(link.rect) for link in self.links(n)], image, sx)
+            self._label([to_px(link.rect) for link in self.links(n)], image, sx, top=-y0 * sy)
         if colors:
             paper, ink = colors
             image = image.point([round(ink[c] + (paper[c] - ink[c]) * v / 255) for c in range(3) for v in range(256)])
@@ -335,10 +354,15 @@ class Document:
         # In turn, because color on color is darker: the current match, and a match in the marked line.
         for rects in (sum(found, []), current, [mark] if mark else []):
             self._highlight([to_px(r) for r in rects], image, dark=bool(colors))
-        if rough:
-            return png_rough(image)
         # A page without color goes out as grayscale: the same picture in about half the bytes.
-        return png_encode(image.convert("L") if is_gray(image) else image)
+        image = few_colors(image) if rough else image.convert("L") if is_gray(image) else image
+        if margin:
+            image = with_margin(image, *margin)
+        if not rough:
+            return png_encode(image)
+        out = io.BytesIO()
+        image.save(out, "PNG", compress_level=6)
+        return out.getvalue()
 
     @staticmethod
     def _highlight(rects, image, dark):
@@ -357,8 +381,8 @@ class Document:
             image.paste(blend(part, Image.new("RGB", part.size, color)), box, mask.crop(box))
 
     @staticmethod
-    def _label(rects, image, scale):
-        """Tint links and draw their hint labels onto a rendered page, in place."""
+    def _label(rects, image, scale, top):
+        """Tint links and draw their hint labels onto a rendered page, in place. top: where the page starts."""
         draw = ImageDraw.Draw(image, "RGBA")
         for rect in rects:
             draw.rectangle(rect, fill=(*LINK_TINT, 46))
@@ -368,7 +392,7 @@ class Document:
             tw = draw.textlength(label, font=font)
             bw, bh = tw + 0.5 * size, 1.25 * size
             x = max(0.0, rect[0] - bw)                 # left of the link, not over its text
-            y = max(0.0, (rect[1] + rect[3]) / 2 - bh / 2)
+            y = max(top, (rect[1] + rect[3]) / 2 - bh / 2)
             draw.rectangle((x, y, x + bw, y + bh), fill=(*LABEL, 255), outline=(50, 50, 50, 255),
                            width=max(1, round(scale / 3)))
             draw.text((x + bw / 2, y + bh / 2), label, fill=(0, 0, 0, 255), font=font, anchor="mm")

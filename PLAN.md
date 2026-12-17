@@ -143,6 +143,26 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
   images over about 3 MB are dropped, and attached clients get no image replay
   (check this one in the app first). None of it blocks us now.
 
+- [x] **Smooth scrolling** (2026-12-16). Scrolling sends no images, only which part of them
+  to show where, 60 times a second.
+  - The protocol handles everything in order, so a frame waits for the picture sent before it.
+    In a session in Herdr, a 230 kB picture took 143 ms, and the glide stopped for as long.
+    Pages are cut into bands of ten rows for that reason.
+  - An image can only be placed on whole cells. Bands have a row in common, and pages an
+    empty row around them, so two pictures always meet between two rows (`layout.py`).
+  - Bands are as wide as the page, up to three times the pane. As wide as the pane, a step
+    sideways replaced all of them, and in Herdr the edges between them showed.
+  - While it glides, one picture at a time is on its way, and at most one is drawn per frame
+    (under 10 ms for a paper; 38 ms for the slowest 3% of the bands in 60 large files).
+    On a link that takes more than 0.5 s per MB, that picture is a rough one.
+
+  Longest stop in a swipe of 90 events, at full width, with the far end slowed down:
+
+  | Link | One picture per page | Bands | Also by link speed |
+  |---|---|---|---|
+  | 1.6 MB/s | 131 ms | 68 ms | 33 ms |
+  | 10 MB/s | 30 ms | 27 ms | 29 ms |
+
 ## 4. Table of contents view
 
 Done on 2026-12-16.
@@ -211,5 +231,5 @@ Issue #21: forward and backward search with Neovim and vimtex.
 ## Later, not planned yet
 
 - Text selection on the page.
-- Two-page and continuous-scroll layouts.
+- Two-page layout.
 - A hook in the dotfiles (Brewfile entry, opener for PDF links agents print).

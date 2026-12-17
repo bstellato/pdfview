@@ -135,31 +135,75 @@ def test_wheel_scrolls_three_rows(f):
     assert f.v.page == 1 and f.v.oy == pytest.approx(0)
 
 
-def test_wheel_turns_the_page_after_a_quarter_of_the_pane(f):
-    f.keys(DOWN, DOWN, DOWN)                           # the whole page shows: nothing to scroll
-    assert f.v.page == 1
-    f.keys(DOWN)                                       # 12 rows; the pane has 40
-    assert f.v.page == 2
-    f.keys(*[DOWN] * 4)
-    assert f.v.page == 3
-    f.keys(UP, UP, UP, DOWN, UP, UP, UP)               # a change of direction starts over
-    assert f.v.page == 3
-    f.keys("h", UP, UP, UP)                            # and so does a key
-    assert f.v.page == 3 and f.keys(UP) == "draw" and f.v.page == 2
+def test_wheel_goes_on_to_the_next_page(f):
+    f.keys(*[DOWN] * 6)                                # 360 pixels; the pane has 800, and 20 are between pages
+    assert f.v.page == 1 and f.v.pull == 360 and [n for n, _ in f.v.in_view()] == [1]      # it has yet to glide
+    f.v.lag = 0.0
+    assert [n for n, _ in f.v.in_view()] == [1, 2]
+    f.keys(DOWN)                                       # the next page now fills more than half of the pane
+    assert f.v.page == 2 and f.v.pull == 420 - 820
+    f.keys(UP)
+    assert f.v.page == 1 and f.v.pull == 360
 
 
-def test_wheel_goes_on_where_the_next_page_meets(f):
-    f.keys("w", *[DOWN] * 24)                          # 14 to the end of the page, 4 to turn it, 6 more
-    assert f.v.page == 2 and f.v.oy == pytest.approx(6 * 60 / 1600)
-    f.keys("n", *[UP] * 4)
-    assert f.v.page == 2 and f.v.oy == pytest.approx(f.v.layout().max_oy)
+def test_wheel_across_a_tall_page(f):
+    f.keys("w", *[DOWN] * 24)                          # 800 pixels to the end of the page, and 640 more
+    assert f.v.page == 2 and f.v.oy == 0 and f.v.pull == pytest.approx(1440 - 800 - 820)
+    f.keys(*[DOWN] * 6)
+    assert f.v.pull == 0 and f.v.oy * 1600 == pytest.approx(180)
 
 
 def test_wheel_stops_at_both_ends(f):
-    f.keys(*[UP] * 9)
-    assert f.v.page == 1
+    assert f.keys(*[UP] * 9) == "status" and (f.v.page, f.v.pull, f.v.lag) == (1, 0, 0)
     f.keys("G", *[DOWN] * 9)
-    assert f.v.page == 5
+    assert (f.v.page, f.v.pull, f.v.lag) == (5, 0, 0)
+
+
+@pytest.mark.parametrize("key,page", [("n", 3), ("p", 1), ("g", 1), ("G", 5), ("j", 3), ("k", 1), ("\x0f", 1)])
+def test_keys_put_the_page_back_in_place(f, key, page):
+    f.keys("2", "g", *[DOWN] * 3)
+    assert f.v.page == 2 and f.v.pull and f.v.lag
+    f.keys(key)
+    assert (f.v.page, f.v.pull, f.v.lag) == (page, 0, 0)
+
+
+def test_a_key_that_ends_a_glide_shows_it_at_once(f):
+    f.keys("w", DOWN)
+    assert f.v.lag and f.keys("p") == "draw" and f.v.lag == 0         # page 1 already: only the glide ends
+
+
+def test_the_bar_is_right_on_every_frame_of_a_glide(f):
+    f.keys(DOWN)
+    f.v.draw()
+    quiet = f.v.last_bottom
+    f.keys("\x0f")                                    # "no more jumps"
+    f.v.draw_status()
+    f.keys(DOWN)                                      # takes the message away
+    f.now += 1 / 60
+    f.out.clear()
+    f.v.draw()
+    assert f.v.lag and quiet in f.written()
+
+
+def test_contents_end_a_glide(f):
+    f.keys(DOWN, "c")
+    assert f.v.lag == 0 and f.v.pull == 60
+    f.v.draw()
+    assert f.v.idle() is None                         # it would otherwise draw every frame for nothing
+
+
+def test_other_keys_leave_the_view_where_it_is(f):
+    f.keys(*[DOWN] * 3)
+    for key in ("d", "/", "\x1b", "h", "\x07"):
+        f.keys(key)
+        assert f.v.pull == 180
+
+
+def test_j_glides_down_the_page(f):
+    f.keys("w", "j")
+    assert f.v.oy == 0.25 and f.v.lag == pytest.approx(-400)
+    f.keys("k")
+    assert f.v.oy == 0 and f.v.lag == pytest.approx(0)
 
 
 LEFT, RIGHT = "\x1b[<66;10;10M", "\x1b[<67;10;10M"
@@ -411,13 +455,19 @@ def test_n_turns_pages_without_a_search(f):
     assert f.v.page == 2                              # the other page keys still turn pages
 
 
+def pictures(f):
+    """The sharp pictures of the current page."""
+    lay = f.v.layout()
+    return [f.v.render(f.v.view(f.v.page, lay, band)) for band in lay.bands()]
+
+
 def test_the_current_match_looks_different(f):
     f.keys("/", *"needle", "\r")
-    first = f.v.render(f.v.layout())
+    first = pictures(f)
     f.keys("n")
-    assert f.v.render(f.v.layout()) != first
+    assert pictures(f) != first
     f.keys("N")
-    assert f.v.render(f.v.layout()) == first
+    assert pictures(f) == first
 
 
 def test_reload_during_a_search(f):
@@ -430,9 +480,9 @@ def test_reload_during_a_search(f):
 def test_search_highlight_is_part_of_the_drawn_image(f):
     f.keys("4", "g")
     f.v.draw()
-    plain = f.v.render(f.v.layout())
+    plain = pictures(f)
     f.keys("/", *"needle", "\r")
-    assert f.v.render(f.v.layout()) != plain
+    assert pictures(f) != plain
 
 
 # --- drawing and terminal replies -----------------------------------------------
@@ -441,9 +491,10 @@ def test_draw_writes_one_frame(f):
     f.v.draw()
     out = f.written()
     assert out.startswith(term.SYNC_BEGIN + term.DELETE_IMAGES + term.CLEAR)
-    assert term.move(1, 31) + b"\x1b_Ga=T" in out
+    for row in (1, 11, 21, 31):                        # four bands of ten rows
+        assert term.move(row, 31) + b"\x1b_Ga=p" in out
     assert out.endswith(term.move(42, 1) + statusline.message(f.v.status(), 120).encode() + term.SYNC_END)
-    assert out.count(b"\x1b_Ga=T,") == 1 and term.move(41, 1) in out
+    assert out.count(b"\x1b_Ga=t,") == out.count(b"\x1b_Ga=p,") == 4 and term.move(41, 1) in out
 
 
 def test_title_names_the_file_and_page_and_is_sent_only_when_it_changes(sample):
@@ -501,7 +552,7 @@ def test_the_bar_stays_and_messages_go_below_it(f):
 def test_tiny_panes_show_the_bar(f, lines):
     f.size = (80, lines)
     f.v.draw()
-    assert term.move(max(1, lines - 1), 1) + b"\x1b[0;1;" in f.written() and f.v.lay.box_rows == 1
+    assert term.move(max(1, lines - 1), 1) + b"\x1b[0;1;" in f.written() and f.v.lays[0][1].box_rows == 1
     assert (term.move(lines, 1) + b"\x1b[m" in f.written()) == (lines > 1)
 
 
@@ -535,14 +586,17 @@ def test_cache_reuses_and_is_bounded(f, monkeypatch):
 
 
 def test_oversized_page_is_rendered_coarser(f, monkeypatch):
-    monkeypatch.setattr(viewer, "MAX_PNG", 9_000)
+    monkeypatch.setattr(viewer, "MAX_PNG", 1_500)
     f.v.cache.clear()
     scales = []
     real = f.v.doc.render
     monkeypatch.setattr(f.v.doc, "render", lambda n, scale, *a: scales.append(scale) or real(n, scale, *a))
-    png = f.v.render(f.v.layout())
-    assert len(scales) > 1 and scales == sorted(scales, reverse=True)
-    assert len(png) <= 9_000 or scales[-1][0] < 0.4 * scales[0][0] / 0.7
+    lay = f.v.layout()
+    png = f.v.render(f.v.view(1, lay, lay.bands()[0]))
+    assert len(scales) > 1 and scales == sorted(scales, reverse=True) and len(png) <= 1_500
+    monkeypatch.setattr(viewer, "MAX_PNG", 10)
+    f.v.cache.clear()
+    assert f.v.render(f.v.view(1, lay, lay.bands()[0]))             # gives up, and takes what there is
 
 
 def test_unrenderable_page_shows_a_message(f, monkeypatch):
@@ -550,18 +604,19 @@ def test_unrenderable_page_shows_a_message(f, monkeypatch):
         raise RuntimeError("bad page")
     monkeypatch.setattr(f.v.doc, "render", boom)
     f.v.cache.clear()
+    f.v.screen = None
     f.v.draw()
-    assert b"could not render this page" in f.written() and b"\x1b_Ga=T" not in f.written()
+    assert b"could not render this page" in f.written() and b"\x1b_Ga=t" not in f.written()
 
 
 def test_pixel_cap_limits_the_render_scale(f, monkeypatch):
-    monkeypatch.setattr(viewer, "MAX_PIXELS", 120_000)
+    monkeypatch.setattr(viewer, "MAX_PIXELS", 33_000)
     f.v.cache.clear()
     scales = []
     real = f.v.doc.render
     monkeypatch.setattr(f.v.doc, "render", lambda n, scale, *a: scales.append(scale) or real(n, scale, *a))
-    f.v.render(f.v.layout())
-    assert scales[0] == pytest.approx((0.5, 0.5))     # 600x800 shown: 120k pixels is half scale
+    pictures(f)
+    assert scales[0] == pytest.approx((0.5, 0.5))     # a band of 600x220: 33k pixels is half scale
 
 
 def test_quality_from_the_environment(monkeypatch):
@@ -582,9 +637,10 @@ def test_preload_renders_neighbors_one_per_tick(f):
     assert f.v.preload() is False                     # the keys have not rested yet
     f.now += 1
     before = len(f.v.cache)
-    for i in range(1, 4):
+    for i in range(1, 13):
         assert f.v.preload() is True and len(f.v.cache) == before + i
-    assert [(view[0], view[-1]) for view in list(f.v.cache)[before:]] == [(4, False), (5, True), (2, False)]
+    assert [(view.page, view.rough) for view in list(f.v.cache)[before:]] == \
+        [(4, False)] * 4 + [(2, False)] * 4 + [(5, True)] * 4
     assert f.v.preload() is False
     assert f.v.page == 3 and f.v.oy == 0.0                            # view untouched
 
@@ -613,7 +669,7 @@ def test_idle_reloads_a_changed_file(tmp_path, sample):
     assert fake.v.idle() is None                      # unreadable for now: keep the open document
     assert fake.v.doc.pages == 2 and fake.keys("p") == "draw" and fake.v.page == 1
     fake.v.draw()                                     # and it still renders
-    assert b"\x1b_Ga=T" in fake.written()
+    assert b"\x1b_Ga=p" in fake.written()
 
 
 def test_reload_key(f):
@@ -629,13 +685,15 @@ def linked_cells(v):
 @pytest.mark.parametrize("keys", ["", "w", "wjj", "+++", "+++jjll", "ww-"])
 def test_cmd_click_and_click_agree_on_every_cell(f, keys):
     f.keys(*keys)
+    f.v.lag = 0.0
     f.now += 1
     f.v.draw()
-    lay, size, cells = f.v.lay, f.v.doc.size(1), {}
+    (_, lay), = f.v.lays
+    size, cells = f.v.doc.size(1), {}
     for row in range(1, lay.rows + 1):
         for col in range(1, lay.cols + 1):
             at = lay.cell_to_page(col, row, *size)
-            link = at and f.v.doc.link_at(1, *at, slack=f.v.slack(lay))
+            link = at and f.v.doc.link_at(1, *at, slack=f.v.slack(1, lay))
             if link and link.uri:
                 cells[col, row] = link.uri
     assert linked_cells(f.v) == cells
@@ -647,7 +705,7 @@ def test_links_go_under_the_page_and_leave_with_it(f):
     f.v.screen = None
     f.v.draw()
     out = f.written()
-    assert 0 < out.index(b"\x1b]8;;https://example.org/x\x1b\\ ") < out.index(b"\x1b_Ga=T")
+    assert 0 < out.index(b"\x1b]8;;https://example.org/x\x1b\\ ") < out.index(b"\x1b_Ga=p")
     (row, col, n, _), *_ = f.v.linked
     f.out.clear()
     f.now += 1
@@ -666,11 +724,13 @@ def test_pages_passing_by_carry_no_links(f):
     f.keys("p")
     f.v.cache.clear()
     f.v.held.clear()
+    f.v.shown.clear()
     f.v.draw()
     assert f.v.drafted and f.v.linked == []
     f.now += 1
-    f.v.draw()
-    assert not f.v.drafted and f.v.linked
+    while f.v.drafted:                                # sharpened band by band
+        f.v.draw()
+    assert f.v.linked
 
 
 # --- table of contents ------------------------------------------------------------
@@ -779,7 +839,7 @@ def test_contents_redraw_after_a_resize(f):
     f.keys("q")
     f.out.clear()
     f.v.draw()
-    assert term.CLEAR in f.written() and b"\x1b_Ga=T" in f.written()
+    assert term.CLEAR in f.written() and b"\x1b_Ga=p" in f.written()
 
 
 # --- forward search from an editor ------------------------------------------------
@@ -791,11 +851,12 @@ def test_place_shows_the_page_with_the_line_marked(f):
     assert ask(f, 4) == "draw" and f.v.page == 4 and f.v.mark[0] == 4
     assert "main.tex:12" in f.v.status().text
     assert f.v.mark[1] == pytest.approx((72, 400, 500, 412), abs=0.01)
-    here = f.v.view(f.v.layout(), 1.0)
+    here = pictures(f)
     f.keys("\x0f")
-    assert f.v.page == 1 and f.v.view(f.v.layout(), 1.0)[-2] is None      # other pages carry no mark
+    lay = f.v.layout()
+    assert f.v.page == 1 and f.v.view(1, lay, lay.bands()[0]).mark is None       # other pages carry no mark
     f.keys("\t")
-    assert f.v.view(f.v.layout(), 1.0) == here                            # and it is still there
+    assert f.v.view(4, lay, lay.bands()[0]).mark and pictures(f) == here          # and it is still there
 
 
 def test_place_on_this_page_is_drawn_again(f):
@@ -878,7 +939,9 @@ def test_clicks_that_are_no_double_click(f, opened):
 
 
 def test_double_click_on_a_link_only_follows_it(f, opened):
-    f.keys(*click(43, 15), *click(43, 15))            # the second click lands on page 4
+    f.keys(*click(43, 15))
+    f.v.draw()
+    f.keys(*click(43, 15))                            # the second click lands on page 4
     assert f.v.page == 4 and opened == []
 
 
@@ -886,10 +949,14 @@ def test_double_click_in_pixels(f, opened):
     f.v.apply([("cell", (40, 20)), ("pixels", True)])
     assert term.PIXELS_ON in f.written()
     f.v.draw()
-    f.keys("2", "g", *click(1403, 812), *click(1405, 811))
+    f.keys("2", "g")
+    f.v.draw()
+    f.keys(*click(1403, 812), *click(1405, 811))
     at = opened[0]
     assert at[0] == 2 and at[1:] == pytest.approx((402.5, 405.5), abs=0.1)      # 2 pixels per point, page from x 600
-    f.keys("g", *click(850, 590))                     # links work in pixels too
+    f.keys("g")
+    f.v.draw()
+    f.keys(*click(850, 590))                          # links work in pixels too
     assert f.v.page == 4
     f.out.clear()
     f.keys("t")
