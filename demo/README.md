@@ -24,7 +24,7 @@ Then, for every take:
 uv run demo/demo.py
 ```
 
-This writes `demo/out/demo.gif` (about 75 seconds, 4 MB), `demo/out/latex.gif` (its last 20
+This writes `demo/out/demo.gif` (about 75 seconds, 8 MB), `demo/out/latex.gif` (its last 20
 seconds), and `demo/out/sheet.png`, a picture of every view with its time. Look at the sheet first: it shows at a glance whether
 a step went wrong. `demo/out` is not in git.
 
