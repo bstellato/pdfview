@@ -6,6 +6,7 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 ## Unreleased
 
 - kitty and Ghostty are tested now, on Linux. The README lists [the keys that open a web link](https://github.com/bstellato/pdfview#web-links) in each terminal.
+- pdfview is on PyPI: `uv tool install pdfview` or `pipx install pdfview`, on Linux and macOS.
 
 ## 0.4.0 (2026-12-16)
 

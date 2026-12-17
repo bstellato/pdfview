@@ -208,8 +208,8 @@ Goal: `brew install pdfview` works on a Mac with nothing else set up.
   dependency from source. Apply once the tool has both; until then the tap is
   the supported route. Core has no PDFium formula, so getting in would mean
   packaging PDFium there first or a core-only build on another engine.
-- [ ] Decide whether to publish on PyPI too. The names `pdfview` on PyPI and in
-  Homebrew were both free on 2026-12-15.
+- [x] **PyPI**, for Linux and Intel Macs. The release workflow publishes there without a
+  token: PyPI trusts the workflow (trusted publishing).
 
 ## 6. SyncTeX
 

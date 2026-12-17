@@ -22,7 +22,7 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
 - **Live reload** when the file changes, for example after a LaTeX build.
 - **LaTeX, both ways.** From a line in your editor to its place in the PDF, highlighted, and
   with a double-click from the PDF to the source line.
-  [Setup for vimtex and other editors](#latex-forward-and-backward-search).
+  [Setup for vimtex and other editors](https://github.com/bstellato/pdfview#latex-forward-and-backward-search).
 - Zoom, fit to width, and the page's text in `less` to select and copy.
 - Vim-like keys, a bar like Neovim's lualine, and a row for messages below it, so the two line up
   side by side.
@@ -31,7 +31,7 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
 
 pdfview draws each page as an image with the
 [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/). It works in
-Herdr, where fancy-cat and tdf [do not](#related-projects), because it asks little of the
+Herdr, where fancy-cat and tdf [do not](https://github.com/bstellato/pdfview#related-projects), because it asks little of the
 terminal:
 
 - It does not need an answer to the graphics capability query.
@@ -41,7 +41,7 @@ terminal:
 
 It also works in kitty and Ghostty: tested on Linux, with kitty 0.45, Ghostty 1.3, and pdfview
 0.4.0. Other terminals with this protocol may work but are not tested.
-`pdfview --check-terminal` [shows what yours can do](#checking-a-terminal).
+`pdfview --check-terminal` [shows what yours can do](https://github.com/bstellato/pdfview#checking-a-terminal).
 
 ## Install
 
@@ -52,11 +52,13 @@ brew install bstellato/tap/pdfview
 pdfview paper.pdf [page]
 ```
 
-Anywhere else, or for the newest code on `main`:
+On Linux, or on any Mac, with [uv](https://docs.astral.sh/uv/) (or `pipx install pdfview`):
 
 ```sh
-uv tool install git+https://github.com/bstellato/pdfview
+uv tool install pdfview
 ```
+
+The newest code on `main`: `uv tool install git+https://github.com/bstellato/pdfview`.
 
 From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 
@@ -236,16 +238,16 @@ so every link, rotation, and outline entry is known. CI fails under 90% coverage
 `bench/bench.py` measures render time and image size. `PDFVIEW_TRACE=file` logs
 every image a session sends.
 
-[demo/](demo/README.md) has the script that makes the GIF at the top, and how to publish a new one.
+[demo/](https://github.com/bstellato/pdfview/blob/main/demo/README.md) has the script that makes the GIF at the top, and how to publish a new one.
 
 To release: set the version with `uv version X.Y.Z`, add its section to
-[CHANGELOG.md](CHANGELOG.md), and merge that. Then tag the commit on `main`
+[CHANGELOG.md](https://github.com/bstellato/pdfview/blob/main/CHANGELOG.md), and merge that. Then tag the commit on `main`
 (`git tag vX.Y.Z && git push origin vX.Y.Z`). A workflow tests the tag, builds it, and
-publishes the GitHub release with the changelog section as its notes. The
+publishes it on PyPI and as a GitHub release with the changelog section as its notes. The
 [Homebrew tap](https://github.com/bstellato/homebrew-tap) picks it up within a day, or
 at once with `gh workflow run update.yml --repo bstellato/homebrew-tap`.
 
-The roadmap is in [PLAN.md](PLAN.md).
+The roadmap is in [PLAN.md](https://github.com/bstellato/pdfview/blob/main/PLAN.md).
 
 ## Related projects
 
@@ -265,7 +267,7 @@ A later Herdr may lift them.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](https://github.com/bstellato/pdfview/blob/main/LICENSE).
 
 pdfview renders with [PDFium](https://pdfium.googlesource.com/pdfium/) through
 [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) and draws with
