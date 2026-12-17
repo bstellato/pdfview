@@ -1,7 +1,7 @@
 # pdfview
 
 Read PDFs in the terminal. Made for [Herdr](https://herdr.dev) panes, also with the app
-on another machine.
+on another machine. Works in kitty and Ghostty too.
 
 ![pdfview turning pages, scrolling, searching, following links, and jumping between LaTeX source and PDF in a terminal](https://github.com/user-attachments/assets/8d56f22b-81e6-4110-a351-f6cd046f70ab)
 
@@ -13,8 +13,8 @@ Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
 - **Smooth scrolling** from page to page with the mouse wheel or a trackpad.
 - **Fast page turns.** The next ten pages are sent ahead while you read. Go fast and
   you see rough pages, which sharpen when you stop.
-- **Links.** Click to follow one, Cmd-click to open a web link in the browser, or label
-  them all with `f` and type. `Ctrl-o` goes back.
+- **Links.** Click to follow one, Cmd-click to open a web link in the browser (Ctrl-Shift-click
+  on Linux), or label them all with `f` and type. `Ctrl-o` goes back.
 - **Table of contents** with folding and a filter. The bar names the section you
   are reading.
 - **Search** with highlighted matches; `n` and `N` step through them.
@@ -39,8 +39,9 @@ terminal:
 - It sends each page as one compressed PNG and keeps it under 2.5 MB, rendering coarser
   when needed.
 
-Other terminals with this protocol, such as kitty and Ghostty, should work too but are not
-tested. `pdfview --check-terminal` [shows what yours can do](#checking-a-terminal).
+It also works in kitty and Ghostty: tested on Linux, with kitty 0.45, Ghostty 1.3, and pdfview
+0.4.0. Other terminals with this protocol may work but are not tested.
+`pdfview --check-terminal` [shows what yours can do](#checking-a-terminal).
 
 ## Install
 
@@ -70,7 +71,7 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `h` `j` `k` `l` | pan; `j`/`k` turn the page at the edge |
 | mouse wheel, trackpad | scroll through the pages; sideways when the page is wider than the pane |
 | click | follow a link |
-| Cmd-click | open a web link in the browser |
+| Cmd-click; Ctrl-Shift-click on Linux | open a web link in the browser |
 | double-click | open the LaTeX source of this spot in the editor |
 | `f` | label the links on the page, then type a label |
 | `c` | table of contents (also `:toc`) |
@@ -84,8 +85,9 @@ From a checkout: `uv tool install -e .`, or `uv run pdfview paper.pdf`.
 | `q` | quit |
 
 A click on a link inside the document jumps to its target. A web link opens in
-your browser with Cmd-click, right on the page (Ctrl-click in some terminals):
-the cells under the image carry it as a terminal hyperlink (OSC 8). That works
+your browser with Cmd-click, right on the page. In kitty and Ghostty on Linux it is
+Ctrl-Shift-click: Shift keeps the terminal from handing the click to pdfview.
+The cells under the image carry the link as a terminal hyperlink (OSC 8). That works
 also when the viewer runs on another machine. A plain click copies the link to
 the clipboard (OSC 52) and shows it on the last line.
 

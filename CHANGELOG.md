@@ -3,6 +3,10 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
+## Unreleased
+
+- kitty and Ghostty are tested now, on Linux. Web links open with Ctrl-Shift-click there, and the help (`?`) and the README say so.
+
 ## 0.4.0 (2026-12-16)
 
 - Smooth scrolling: the mouse wheel and the trackpad glide through the document, and one page follows the other. Before, every step jumped by a quarter of the page or turned it. `j` and `k` glide down the page too.
