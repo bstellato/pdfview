@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 ENTER = b"\x1b[?1049h\x1b[?25l\x1b[?2031h"        # alternate screen, hide cursor, theme-change reports
 LEAVE = b"\x1b[?2031l\x1b[m\x1b[?25h\x1b[?1049l"
-MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h\x1b[?1006h", b"\x1b[?1016l\x1b[?1006l\x1b[?1000l"
+MOUSE_ON, MOUSE_OFF = b"\x1b[?1002h\x1b[?1006h", b"\x1b[?1016l\x1b[?1006l\x1b[?1002l"    # clicks and drags
 PIXELS_ON = b"\x1b[?1016h"        # mouse positions in pixels instead of cells
 FOCUS_ON, FOCUS_OFF = b"\x1b[?1004h", b"\x1b[?1004l"
 SHOW_CURSOR, HIDE_CURSOR = b"\x1b[?25h", b"\x1b[?25l"
@@ -37,10 +37,10 @@ _REPLY = re.compile(r"\x1b\[6;(\d+);(\d+)t"                                     
                     r"|\x1b\[([IO])"                                                     # focus in, out
                     r"|\x1b\[\?1016;(\d)\$y"                                            # mouse positions in pixels
                     r"|\x1b_G[^;\x1b]*?i=(\d+)[^;\x1b]*;([^\x1b]*)\x1b\\")                 # about an image
-_KEY = re.compile(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[0-9;]*[A-Za-z~]|.", re.DOTALL)
-_MOUSE = re.compile(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
+_KEY = re.compile(r"\x1b\[<\d+;-?\d+;-?\d+[Mm]|\x1b\[[0-9;]*[A-Za-z~]|.", re.DOTALL)
+_MOUSE = re.compile(r"\x1b\[<(\d+);(-?\d+);(-?\d+)([Mm])")     # below 0: dragged out of the pane
 # An escape sequence cut off by the end of a read: hold it until the rest arrives.
-_PARTIAL = re.compile(r"\x1b(?:\[[<?0-9;]*\$?|\][^\x07\x1b]*\x1b?|_[^\x1b]*\x1b?)?$")
+_PARTIAL = re.compile(r"\x1b(?:\[[<?0-9;-]*\$?|\][^\x07\x1b]*\x1b?|_[^\x1b]*\x1b?)?$")
 
 
 TITLE_PUSH, TITLE_POP = b"\x1b[22;2t", b"\x1b[23;2t"     # save and restore the title, where supported
@@ -74,15 +74,15 @@ def _transmit(control, png):
     return b"".join(out)
 
 
-def _part(part):
-    return b"x=%d,y=%d,w=%d,h=%d," % part if part else b""
+def _part(part, layer):
+    return (b"x=%d,y=%d,w=%d,h=%d," % part if part else b"") + (b"z=%d," % layer if layer else b"")
 
 
-def image(png, cols, rows, part=None):
+def image(png, cols, rows, part=None, layer=0):
     """A PNG shown at the cursor, scaled into cols x rows cells, cursor left in place.
 
-    part: the (x, y, width, height) of it to show, in its own pixels."""
-    return _transmit(b"a=T,f=100," + _part(part) + b"c=%d,r=%d,C=1,q=2" % (cols, rows), png)
+    part: the (x, y, width, height) of it to show, in its own pixels. layer: a higher one goes over a lower one."""
+    return _transmit(b"a=T,f=100," + _part(part, layer) + b"c=%d,r=%d,C=1,q=2" % (cols, rows), png)
 
 
 def upload(png, image_id):
@@ -90,13 +90,14 @@ def upload(png, image_id):
     return _transmit(b"a=t,f=100,i=%d,q=2" % image_id, png)
 
 
-def place(image_id, cols, rows, part=None, report=False):
+def place(image_id, cols, rows, part=None, layer=0, report=False):
     """Show an uploaded image at the cursor, scaled into cols x rows cells, instead of where it was before.
 
-    part: the (x, y, width, height) of it to show, in its own pixels.
+    part and layer: as for image.
 
     With report the terminal says so when it does not have the image: a ("lost", image_id) event."""
-    return b"\x1b_Ga=p,i=%d,p=1,%bc=%d,r=%d,C=1,q=%d\x1b\\" % (image_id, _part(part), cols, rows, 1 if report else 2)
+    return b"\x1b_Ga=p,i=%d,p=1,%bc=%d,r=%d,C=1,q=%d\x1b\\" % (image_id, _part(part, layer), cols, rows,
+                                                              1 if report else 2)
 
 
 def receipt(n):
@@ -127,7 +128,7 @@ def hyperlink(url, text):
 
 @dataclass(frozen=True)
 class Mouse:
-    button: int            # 0 left, 1 middle, 2 right, wheel: 64 up, 65 down, 66 left, 67 right
+    button: int            # 0 left, 1 middle, 2 right; 32 a drag with left; wheel: 64 up, 65 down, 66 left, 67 right
     col: int               # 1-based cell
     row: int
     press: bool            # False on release

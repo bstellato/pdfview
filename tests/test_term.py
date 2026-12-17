@@ -152,3 +152,16 @@ def test_pixel_mouse_reply():
     for answer, able in (("0", False), ("1", True), ("2", True), ("3", True), ("4", False)):
         assert inp.feed(f"a\x1b[?1016;{answer}$yb") == (["a", "b"], [("pixels", able)])
     assert inp.feed("\x1b[?1016;2$") == ([], []) and inp.feed("y") == ([], [("pixels", True)])      # in two reads
+
+
+def test_a_drag_out_of_the_pane_has_negative_pixels():
+    keys, events = term.Input().feed("\x1b[<32;-12;30M\x1b[<0;-12;-3m")
+    assert keys == ["\x1b[<32;-12;30M", "\x1b[<0;-12;-3m"] and not events
+    mouse = term.parse_mouse(keys[0], (20, 10))
+    assert (mouse.button, mouse.press, mouse.x, mouse.y) == (32, True, -1.2, 1.5)
+    half = term.Input()
+    assert half.feed("\x1b[<32;-") == ([], []) and half.feed("12;30M")[0] == keys[:1]
+
+
+def test_layers():
+    assert b"z=1," in term.place(7, 60, 40, layer=1) and b"z=1," in term.image(b"x", 6, 4, layer=1)

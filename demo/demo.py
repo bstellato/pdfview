@@ -25,6 +25,7 @@ OUT = HERE / "out"
 BOOK, PAPER, VIMTEX = OUT / "cvxbook.pdf", OUT / "osqp.pdf", OUT / "vimtex"
 SPLIT = 47                   # columns for Neovim; pdfview gets the rest
 TYPING = 0.065               # seconds between the letters of a command
+SELECTED = "We will refer", "strong convexity"             # from, to: in the paper, on page 7
 
 
 def say(text, *keys):
@@ -63,6 +64,20 @@ def click(doc, page, text, pan, hold):
             {"press": True, "hold": 0.12}, {"press": False, "hold": hold}, {"pointer": None}]
 
 
+def drag(doc, page, first, last, pan, hold, moves=45, every=0.04):
+    """Select from the start of one text to the end of another. The page must be at fit-width, scrolled down by pan."""
+    (x0, y0, _, y1), (_, v0, u1, v1) = (doc.matches(page, text)[0][0] for text in (first, last))
+    start, end = (place(doc, page, box, fit_width=True, oy=pan) for box in ((x0, y0, x0, y1), (u1, v0, u1, v1)))
+
+    def at(part):                                          # slow at both ends, like a hand
+        part = part * part * (3 - 2 * part)
+        return tuple(a + (b - a) * part for a, b in zip(start, end, strict=True))
+
+    return [{"pointer": start, "hold": 0.7}, {"press": True, "hold": 0.15},
+            *({"pointer": at(k / moves), "hold": every} for k in range(1, moves + 1)),
+            {"hold": 0.3}, {"press": False, "hold": hold}, {"pointer": None}]
+
+
 def double_click(doc, page, text, hold):
     """Point at a text in the right pane and double-click it. The whole page must show."""
     found = doc.matches(page, text)
@@ -96,9 +111,9 @@ def storyboard(paper):
         say("back after a jump", "Ctrl-o"), press("\x0f", 0.6), press("j", 0.2),
         say("follow a link", "click"), *click(paper, 7, "GTSJ15", 0.25, 1.3),
         say("back after a jump", "Ctrl-o"), press("\x0f", 0.6),
+        say("select text, and copy it", "drag"), *drag(paper, 7, *SELECTED, 0.25, 1.9), press("\x1b", 0.4),
         say("go to a page", "1", "6", "g"), press("16g", 0.5, 0.12),
         say("copy a web link;  Cmd-click opens it in the browser", "click"), *click(paper, 16, "osqp.org", 0, 1.9),
-        say("the page's text, to select and copy", "t"), press("t", 1.6), press("q", 0.4),
         say("which file is this?", "Ctrl-g"), press("\x07", 1.4),
         say("quit", "q"), press("q", 1.0),
     ]
@@ -153,8 +168,9 @@ def main():
         latex, latex_end, panes = recorder.record(latex_storyboard(note), home / "note", env | {"HOME": str(home)},
                                                   split=SPLIT, setup=latex_setup())
     lost = sum(t.lost for t in (terminal, *panes))
-    if lost or terminal.clipboard != "https://osqp.org":
-        raise SystemExit(f"the recording went wrong: {lost} lost images, clipboard {terminal.clipboard!r}")
+    text, *links = terminal.copied or [""]
+    if lost or links != ["https://osqp.org"] or not (text.startswith(SELECTED[0]) and text.endswith(SELECTED[1])):
+        raise SystemExit(f"the recording went wrong: {lost} lost images, copied {terminal.copied}")
 
     both = states + [(end + at, state) for at, state in latex]
     recorder.save_sheet(both, end + latex_end, OUT / "sheet.png")

@@ -6,6 +6,7 @@ works in page space (origin bottom left, unrotated); the conversion lives here.
 """
 import ctypes
 import io
+import math
 import os
 import re
 import struct
@@ -18,6 +19,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 HINT_KEYS = "asdfghjklqwertyuiopzxcvbnm"
 HIGHLIGHT, HIGHLIGHT_DARK = (191, 217, 252), (28, 64, 115)     # light blue, and its match on a dark page
+TINT = (0, 104, 243, 64)     # red, green, blue, opacity: white paper under it looks like HIGHLIGHT, and ink stays dark
 LABEL = (255, 217, 51)
 LINK_TINT = (89, 153, 255)
 OPEN_PAGES = 3               # PDFium keeps the decoded images of an open page: 25 MB for one color scan
@@ -44,6 +46,57 @@ class Heading:
     title: str             # one line of printable text
     page: int | None       # 1-based; None when the entry has no page target
     dest: object = field(default=None, repr=False, compare=False)      # for Document.heading_top
+
+
+@dataclass(frozen=True)
+class Line:
+    """Characters of a page that follow each other from left to right."""
+    chars: tuple           # (index, x0, x1) of each one that shows
+    box: tuple             # around them, in view space
+    reach: tuple           # x0, x1 of the column it is in, as far as the lines next to it tell
+
+    @property
+    def end(self):
+        return self.chars[-1][0] + 1
+
+    def distance(self, x, y):
+        """How far a point is from the line; then, to choose between equals, from its text and its middle.
+
+        Up and down count double: beside a short line, that line is meant and not the long one above it."""
+        x0, y0, x1, y1 = self.box
+        return (math.hypot(max(self.reach[0] - x, 0, x - self.reach[1]), 2 * max(y0 - y, 0, y - y1)),
+                max(x0 - x, 0, x - x1), abs((y0 + y1) / 2 - y))
+
+    def caret(self, x):
+        """The gap between two characters nearest to x, as the index of the second one.
+
+        A space does not show, so it has two: one behind the word before it, and one in front of the next word."""
+        after, right = None, -math.inf                # the gap behind the character before, and where that ends
+        for i, x0, x1 in self.chars:
+            if x < (x0 + x1) / 2:
+                return after if after is not None and x - right < x0 - x else i
+            after, right = i + 1, x1
+        return self.end
+
+
+def in_lines(chars):
+    """Characters (index, box), in the order of the text, as a list of Lines."""
+    runs = []
+    for i, (x0, y0, x1, y1) in chars:
+        if runs:
+            run, (left, top, right, bottom) = runs[-1]
+            size = max(bottom - top, y1 - y0)
+            if y0 < bottom and y1 > top and run[-1][1] - size / 2 < x0 < right + 2 * size:
+                run.append((i, x0, x1))
+                runs[-1][1] = min(left, x0), min(top, y0), max(right, x1), max(bottom, y1)
+                continue
+        runs.append([[(i, x0, x1)], (x0, y0, x1, y1)])
+    out = []
+    for k, (run, box) in enumerate(runs):
+        near = [b for _, b in runs[max(0, k - 1):k + 2]          # above and below it in the same column
+                if b[0] < box[2] and b[2] > box[0] and max(b[1] - box[3], box[1] - b[3]) < 2.5 * (box[3] - box[1])]
+        out.append(Line(tuple(run), box, (min(b[0] for b in near), max(b[2] for b in near))))
+    return out
 
 
 def hint_labels(n):
@@ -105,6 +158,29 @@ def with_margin(image, above, below, color):
     return out
 
 
+def with_space(rect):
+    """PDFium's boxes hug the letters, so little color would show without a margin."""
+    x0, y0, x1, y1 = rect
+    return x0 - 1, y0 - 1.5, x1 + 1, y1 + 1.5
+
+
+def tint(rects, scale, clip, margin):
+    """A see-through PNG that colors these rectangles of the page. It goes over the picture that
+    Document.render makes with the same scale, clip, and margin, and has the same size. About 1 KB."""
+    (sx, sy), (x0, y0, x1, y1), (above, below) = scale, clip, margin
+    image = Image.new("P", (max(1, round((x1 - x0) * sx)), above + max(1, round((y1 - y0) * sy)) + below))
+    image.putpalette([0, 0, 0, *TINT[:3]])
+    draw = ImageDraw.Draw(image)
+    across, down = round(x0 * sx), round(y0 * sy) - above     # rounded like this, pictures that meet agree
+    for r in rects:
+        left, top, right, bottom = round(r[0] * sx), round(r[1] * sy), round(r[2] * sx), round(r[3] * sy)
+        if left < right and top < bottom:
+            draw.rectangle((left - across, top - down, right - across - 1, bottom - down - 1), fill=1)
+    out = io.BytesIO()
+    image.save(out, "PNG", bits=1, transparency=bytes([0, TINT[3]]))
+    return out.getvalue()
+
+
 class Document:
     def __init__(self, path, password=None):
         self.path, self.password = path, password
@@ -134,7 +210,7 @@ class Document:
         self.close()
         self.pdf, self.pages, self.mtime = pdf, len(pdf), mtime
         self._pages, self._text = {}, {}               # open in PDFium, the one used last at the end
-        self._sizes, self._links, self._outline = {}, {}, None
+        self._sizes, self._links, self._lines, self._outline = {}, {}, {}, None
 
     def close(self):
         if self.pdf is not None:
@@ -292,6 +368,42 @@ class Document:
         """The text of a page: hyphenated words joined again, unknown symbols as the replacement character."""
         return readable(self.textpage(n).get_text_bounded())
 
+    def lines(self, n):
+        """The lines of text on a page, in the order of the text."""
+        if n not in self._lines:
+            textpage, chars = self.textpage(n), []
+            for i in range(textpage.count_chars()):
+                left, bottom, right, top = textpage.get_charbox(i)
+                if left < right and bottom < top:     # not a space or a line end
+                    chars.append((i, self._rect_to_view(n, left, bottom, right, top)))
+            self._lines[n] = in_lines(chars)
+        return self._lines[n]
+
+    def caret(self, n, x, y):
+        """The gap between two characters nearest to a point (view space), as the index of the second one.
+
+        None on a page without text."""
+        line = min(self.lines(n), key=lambda line: line.distance(x, y), default=None)
+        return line and line.caret(x)
+
+    def passage(self, n, start, end):
+        """The text between two carets of a page. An end beyond the last one is the end of the page."""
+        # One by one: PDFium's function for a range has no characters beyond U+FFFF, such as italic math letters.
+        textpage = self.textpage(n)
+        text = "".join(chr(raw.FPDFText_GetUnicode(textpage, i))
+                       for i in range(start, min(end, textpage.count_chars())))
+        return readable(text).replace("\r\n", "\n")
+
+    def boxes(self, n, start, end):
+        """Where that text is: a rectangle (view space) per line, as high as the line whatever letters it has."""
+        out = []
+        for line in self.lines(n):
+            inside = [(x0, x1) for i, x0, x1 in line.chars if start <= i < end]
+            if inside:
+                out.append(with_space((min(x0 for x0, _ in inside), line.box[1],
+                                       max(x1 for _, x1 in inside), line.box[3])))
+        return out
+
     def matches(self, n, query):
         """Every match of query on a page, case ignored: a list of rectangles (view space) each, one per line."""
         if not query:
@@ -348,8 +460,7 @@ class Document:
         if colors:
             paper, ink = colors
             image = image.point([round(ink[c] + (paper[c] - ink[c]) * v / 255) for c in range(3) for v in range(256)])
-        # PDFium's box hugs the letters of a match, so little color would show without a margin.
-        found = [[(x0 - 1, y0 - 1.5, x1 + 1, y1 + 1.5) for x0, y0, x1, y1 in rects] for rects in self.matches(n, query)]
+        found = [[with_space(r) for r in rects] for rects in self.matches(n, query)]
         current = found[hit] if hit is not None else []
         # In turn, because color on color is darker: the current match, and a match in the marked line.
         for rects in (sum(found, []), current, [mark] if mark else []):

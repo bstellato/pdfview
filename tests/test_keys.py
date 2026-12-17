@@ -287,6 +287,91 @@ def test_external_link_copies_and_shows_the_url(f):
     assert f.v.url == "" and f.v.msg == ""            # the next key clears the message
 
 
+# --- selecting text ---------------------------------------------------------------
+def drag(*places):
+    """Mouse events from the first (col, row) over the others to the last."""
+    (col, row), (last_col, last_row) = places[0], places[-1]
+    return [f"\x1b[<0;{col};{row}M", *(f"\x1b[<32;{c};{r}M" for c, r in places[1:]), f"\x1b[<0;{last_col};{last_row}m"]
+
+
+@pytest.fixture
+def text(f):
+    """Page 4, with "a Needle here and a needle there" on row 7 from column 38 on."""
+    f.keys("4", "g")
+    f.v.draw()
+    f.out.clear()
+    return f
+
+
+def test_a_drag_selects_and_copies_on_release(text):
+    *moves, up = drag((30, 7), (40, 7), (70, 7))
+    assert text.keys(*moves) == "draw" and b"\x1b]52" not in text.written()
+    assert text.keys(up) == "status"                  # nothing new to draw
+    assert term.clipboard("a Needle here and a needle there") in text.written()
+    assert text.v.msg == 'copied "a Needle here and a needle there"' and text.v.page == 4 and len(text.v.back) == 1
+
+
+def test_a_drag_backwards_selects_the_same(text):
+    text.keys(*drag((70, 7), (30, 7)))
+    assert term.clipboard("a Needle here and a needle there") in text.written()
+
+
+def test_a_long_selection_is_shortened_in_the_message(text):
+    text.keys(*drag((30, 4), (70, 7)))
+    assert term.clipboard("Page 4 heading\na Needle here and a needle there") in text.written()
+    assert text.v.msg == 'copied "Page 4 heading a Needle here and a needle there"'
+    text.v.doc.passage = lambda *_: "word " * 200
+    text.keys(*drag((30, 4), (70, 7)))
+    assert len(text.v.msg) < 75 and text.v.msg.endswith('word..."')
+
+
+def test_a_click_or_escape_removes_the_selection_and_other_keys_keep_it(text):
+    text.keys(*drag((30, 7), (70, 7)), "i", "d", "n", "p")
+    assert text.v.selection
+    assert text.keys("\x1b") == "draw" and not text.v.selection
+    text.keys(*drag((30, 7), (70, 7)))
+    assert text.keys(*click(60, 30)) and not text.v.selection
+
+
+def test_a_click_with_a_shaky_hand_still_follows_the_link(f):
+    f.v.pixels = True
+    f.keys("\x1b[<0;425;290M", "\x1b[<32;428;291M", "\x1b[<32;431;289M", "\x1b[<0;431;289m")
+    assert f.v.page == 4 and not f.v.selection
+
+
+def test_a_drag_over_a_link_selects_its_text(f):
+    f.keys(*drag((35, 15), (70, 15)))
+    assert f.v.page == 1 and term.clipboard("see page four") in f.written()
+
+
+def test_a_drag_out_of_the_pane_selects_to_the_end(text):
+    text.v.pixels = True
+    text.keys("\x1b[<0;300;130M", "\x1b[<32;2000;5000M", "\x1b[<0;2000;5000m")
+    assert term.clipboard("a Needle here and a needle there") in text.written()
+    text.keys("\x1b[<0;700;130M", "\x1b[<32;-30;-5M", "\x1b[<0;-30;-5m")
+    assert text.v.msg.startswith('copied "Page 4')
+
+
+def test_a_drag_on_a_page_without_text(tmp_path):
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(pdfgen.build([dict(boxes=[(100, 100, 200, 200)])]))
+    f = Fake(Document(str(path)))
+    f.v.draw()
+    f.out.clear()
+    f.keys(*drag((40, 10), (60, 20)))
+    assert f.v.msg == "no text to select here" and b"\x1b]52" not in f.written()
+
+
+def test_a_drag_that_comes_back_copies_nothing(text):
+    text.keys(*drag((45, 7), (60, 7), (45, 7)))
+    assert b"\x1b]52" not in text.written() and text.v.msg == ""
+
+
+def test_a_reload_drops_the_selection(text):
+    text.keys(*drag((30, 7), (70, 7)), "r")
+    assert not text.v.selection
+
+
 def test_history_back_and_forward(f):
     f.keys("3", "g", "G", ":", "2", "\r")
     assert f.v.page == 2 and f.v.back == [(1, 0.0), (3, 0.0), (5, 0.0)]

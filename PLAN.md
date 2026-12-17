@@ -228,8 +228,23 @@ Issue #21: forward and backward search with Neovim and vimtex.
     are read in pixels (mode 1016) where the terminal says that it can. Herdr does.
   - Herdr's `hc` has no way to focus another pane (0.1.23), so the user switches panes.
 
+## 7. Selecting text
+
+Done on 2026-12-17.
+
+- [x] **Drag to select, let go to copy** (OSC 52, as for links). Moving by less than a cell is still
+  a click, so links and the double-click to the source work as before. `Esc` or a click removes it.
+  - The selection is a see-through picture over the page's (kitty layers, `z=1`), about 1 KB. A mouse
+    move takes 1.2 ms and sends 0.6 KB; drawing the page again would send 70 KB for every one.
+    It is cut into bands like the page, so it scrolls with it and nothing is sent again.
+  - A point belongs to the nearest line, where up and down count double and a line reaches as far as
+    the ones next to it. That keeps a drag in its column, also beside the short end of a paragraph.
+  - Mouse mode 1002 (moves with a button down) instead of 1000.
+  - Tested with a real mouse in kitty 0.45 and Ghostty 1.3 on Linux.
+- Not done: scrolling by dragging to the edge of the pane (the wheel works during a drag), and
+  selecting a word with a double-click, which opens the LaTeX source.
+
 ## Later, not planned yet
 
-- Text selection on the page.
 - Two-page layout.
 - A hook in the dotfiles (Brewfile entry, opener for PDF links agents print).

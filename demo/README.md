@@ -31,8 +31,8 @@ a step went wrong. `demo/out` is not in git.
 ## Change it
 
 The storyboard is a list in `demo.py`. `say` sets the caption, `press` presses keys and then
-waits, `swipe` scrolls, and `click` clicks the link with a given text. Frames of a scroll are
-large, so keep those short:
+waits, `swipe` scrolls, `click` clicks the link with a given text, and `drag` selects from one
+text to another. Frames of a scroll are large, so keep those short:
 
 ```python
 say("search", "/"), press("/", 0), press("Slater", 0.3, 0.09), press("\r", 1.4),

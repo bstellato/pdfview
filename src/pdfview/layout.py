@@ -122,10 +122,21 @@ class Layout:
 
     def to_page(self, x, y, page_w, page_h):
         """A place in the pane, in cells from its top left corner, as a point on the page, or None outside it."""
-        u = (x - self.col0 + 1) / self.box_cols
-        v = (y - self.shift / self.cell_h - self.row0 + 1) / self.box_rows
+        u, v = self._in_box(x, y)
         if not (0 <= u <= 1 and 0 <= v <= 1 and 0 <= y <= self.rows):
             return None
+        return self._on_page(u, v, page_w, page_h)
+
+    def nearest(self, x, y, page_w, page_h):
+        """The same, or for a place outside the page box the closest point in it; and how many rows away that is."""
+        u, v = self._in_box(x, max(0, min(y, self.rows)))
+        v_in = max(0.0, min(v, 1.0))
+        return self._on_page(max(0.0, min(u, 1.0)), v_in, page_w, page_h), abs(v - v_in) * self.box_rows
+
+    def _in_box(self, x, y):
+        return (x - self.col0 + 1) / self.box_cols, (y - self.shift / self.cell_h - self.row0 + 1) / self.box_rows
+
+    def _on_page(self, u, v, page_w, page_h):
         return ((self.ox + u * self.view_w / self.full_w) * page_w,
                 (self.oy + v * self.view_h / self.full_h) * page_h)
 

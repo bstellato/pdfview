@@ -197,7 +197,7 @@ def test_command_line_and_search(view):
 def test_quit_restores_the_terminal(view):
     view.send(":q\r")
     assert view.exited()
-    assert b"\x1b[?1049l" in view.buf[view.mark:] and b"\x1b[?1000l" in view.buf[view.mark:]
+    assert b"\x1b[?1049l" in view.buf[view.mark:] and b"\x1b[?1002l" in view.buf[view.mark:]
 
 
 def test_missing_file_exits_cleanly(tmp_path):
@@ -237,7 +237,7 @@ def test_text_pager_and_back(view):
     start = len(view.buf)
     view.send("t").expect_raw(b"Page 1 heading", b"see page four")
     assert b"\x1b[?1006l" in view.buf[view.mark:]                 # mouse reporting off while less runs
-    view.send("q").expect_output(b"\x1b[?1000h", b"\x1b_Ga=p,")        # back: mouse on, page redrawn
+    view.send("q").expect_output(b"\x1b[?1002h", b"\x1b_Ga=p,")        # back: mouse on, page redrawn
     view.send("n").expect(" 2:5 ")                                # and keys work again
     assert b"\x1b[?1049" not in view.buf[start:]                  # never on the shell's screen in between
 
@@ -247,7 +247,7 @@ def test_sigterm_leaves_the_terminal_clean(view):
     os.kill(view.pid, signal.SIGTERM)
     assert view.exited() and view.code == 0
     out = view.buf[view.mark:]
-    assert b"\x1b[?1049l" in out and b"\x1b[?1000l" in out and b"\x1b[?25h" in out
+    assert b"\x1b[?1049l" in out and b"\x1b[?1002l" in out and b"\x1b[?25h" in out
     assert out.endswith(b"\x1b[23;2t")                         # the title from before is restored
 
 

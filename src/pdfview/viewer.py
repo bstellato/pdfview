@@ -12,6 +12,7 @@ typing go in the row below it, as in nvim.
   w                    fit width / page   0             reset zoom
   h j k l / arrows     pan (j/k turn the page at the edge)
   wheel, trackpad      scroll, from page to page
+  drag                 select text and copy it; Esc or a click removes the highlight
   click                follow a link      f             label the links, type a label
   double-click         open the LaTeX source of this spot in the editor (SyncTeX)
   Cmd-click            open a web link (Ctrl on Linux; Ghostty: and Shift; kitty: Ctrl-Shift)
@@ -21,7 +22,7 @@ typing go in the row below it, as in nvim.
   Ctrl-g               show the file's path and page count (also :f)
   /                    search text        n N           next / previous match, until :noh
   d                    dark page on / off (recolor paper and ink to the pane)
-  t                    page text in less (select and copy there)
+  t                    page text in less
   r                    reload (also automatic when the file changes)
   :                    command line: :12 page, :150% zoom, :noh, :q quit, :help
   q                    quit
@@ -45,12 +46,13 @@ import shutil
 import signal
 import subprocess
 import termios
+import textwrap
 import time
 import tty
 from dataclasses import dataclass
 
 from . import layout, remote, statusline, synctex, term, toc
-from .document import hint_labels, png_size
+from .document import hint_labels, png_size, tint
 
 MAX_PNG = 2_500_000   # Herdr drops images somewhere between 3 and 8 MB
 MAX_PIXELS = 6_000_000
@@ -117,6 +119,16 @@ class View:
     margin: tuple
 
 
+@dataclass(frozen=True)
+class Tint:
+    """The selection on one picture of a page: a see-through picture over it. The arguments of document.tint."""
+    page: int
+    rects: tuple
+    scale: tuple
+    clip: tuple
+    margin: tuple
+
+
 @dataclass
 class Held:
     """An image the terminal has in memory."""
@@ -165,6 +177,9 @@ class Viewer:
         self.cell = (20, 10)             # cell height, width in pixels, until the terminal answers
         self.pixels = False              # the mouse reports pixels, not cells
         self.clicked = None              # (time, x, y) of a click that hit nothing: half a double-click
+        self.pressed = None              # the mouse event that put the left button down, while it is down
+        self.dragged = None              # the last one of a drag, which may select text
+        self.selection = None            # two places in the text, where the drag began and ended: (page, caret)
         self.bg, self.fg = GRAPHITE
         self.dark = False                # recolor the page (toggle with `d`)
         self.count, self.msg, self.url, self.query = "", "", "", ""
@@ -273,6 +288,8 @@ class Viewer:
 
     def render(self, view):
         """The PNG for a view, from the cache when possible; None if the page cannot be drawn."""
+        if isinstance(view, Tint):
+            return tint(view.rects, view.scale, view.clip, view.margin)
         if view in self.cache:
             return self.cache[view]
         smaller = 1.0
@@ -440,12 +457,15 @@ class Viewer:
         return True
 
     def show(self, places):
-        """The bytes that show these places, {view: (row, col, cols, rows, part)}, and nothing else.
+        """The bytes that show these places, {view: (row, col, cols, rows, part, layer)}, and nothing else.
 
         New ones first, so the pane is never empty."""
         out = [term.move(*place[:2]) + term.place(self.held[view].id, *place[2:], report=True)
                for view, place in places.items() if self.shown.get(view) != place]
-        out += [term.unplace(self.held[view].id) for view in self.shown if view not in places and view in self.held]
+        for view in self.shown:
+            if view not in places and view in self.held:       # a drag makes many tints, each for a moment
+                out.append(term.free(self.held.pop(view).id) if isinstance(view, Tint)
+                           else term.unplace(self.held[view].id))
         self.shown = places
         return b"".join(out)
 
@@ -529,6 +549,9 @@ class Viewer:
             self.glide()
         self.layout()
         lays = self.in_view()
+        if self.dragged:                              # what is under the mouse may have scrolled away
+            self.lays = lays
+            self.drag(self.dragged)
         slices = [(n, lay, lay.bands()[s.band], s) for n, lay in lays for s in lay.slices()]
         screen = (self.term_size(), self.cell)
         new_screen = not self.ahead or screen != self.screen
@@ -537,7 +560,7 @@ class Viewer:
         draft = gliding or self.moving() and (self.quick or self.scrolling or any(
             self.best([self.view(n, lay, band, k) for k in (1, 2)]) for n, lay, band, _ in slices))
         self.trace.lap()
-        places, pngs, waiting, sharp = {}, {}, False, True
+        places, pngs, waiting, sharp, tints = {}, {}, False, True, {}
         for n, lay, band, s in slices:
             view, best = self.choose(n, lay, band, draft)
             if not self.fresh(view):
@@ -554,6 +577,11 @@ class Viewer:
                 pngs[view] = png
             sharp &= view == best
             places[view] = lay, s
+            over = self.selected(n, lay, band)
+            if over:
+                tints[over] = lay, s
+        places.update(tints)
+        pngs.update({over: self.render(over) for over in tints if not self.fresh(over)})
         render_ms = self.trace.lap()
         self.late = waiting
         if waiting and not gliding:
@@ -576,7 +604,7 @@ class Viewer:
         where = {}
         for view, (lay, s) in places.items():
             shape = png_size(pngs[view]) if view in pngs else self.held[view].shape
-            where[view] = s.row, lay.col0, lay.box_cols, s.rows, self.part(shape, lay, s)
+            where[view] = s.row, lay.col0, lay.box_cols, s.rows, self.part(shape, lay, s), int(isinstance(view, Tint))
         if self.ahead:
             out.append(self.show(where))
         else:
@@ -782,6 +810,51 @@ class Viewer:
         else:
             self.clicked = self.clock(), mouse.x, mouse.y
 
+    # --- selecting text ---------------------------------------------------
+    def place_at(self, mouse):
+        """The place in the text nearest to the mouse, as (page, caret), or None on a page without text."""
+        near = [(lay.nearest(mouse.x, mouse.y, *self.doc.size(n)), n) for n, lay in self.lays]
+        if not near:
+            return None
+        (at, _), n = min(near, key=lambda hit: hit[0][1])
+        caret = self.doc.caret(n, *at)
+        return None if caret is None else (n, caret)
+
+    def drag(self, mouse):
+        """The mouse moved with the left button down. By less than a cell, it can still be a click."""
+        if self.pressed and (self.dragged or max(abs(mouse.x - self.pressed.x), abs(mouse.y - self.pressed.y)) >= 1):
+            start = self.selection[0] if self.selection else self.place_at(self.pressed)
+            end, self.dragged = self.place_at(mouse), mouse
+            self.selection = (start, end) if start and end else None
+
+    def release(self, mouse):
+        """The left button went up: the end of a drag copies what it selected, anything else is a click."""
+        self.drag(mouse)
+        dragged, self.pressed, self.dragged = self.dragged, None, None
+        if not dragged:
+            self.click(mouse)
+            return
+        text = "\n".join(self.doc.passage(*span) for span in self.spans())
+        if text.strip():
+            self.write(term.clipboard(text))
+            self.msg = f'copied "{textwrap.shorten(text, 60, placeholder="...")}"'
+        elif not self.selection:
+            self.msg = "no text to select here"
+
+    def spans(self):
+        """The selection page by page: (page, start, end)."""
+        if not self.selection:
+            return []
+        (first, start), (last, end) = sorted(self.selection)
+        return [(n, start if n == first else 0, end if n == last else math.inf) for n in range(first, last + 1)]
+
+    def selected(self, n, lay, band):
+        """The Tint over the picture of a band of page n, or None when nothing on it is selected."""
+        view = self.view(n, lay, band)
+        rects = tuple(r for page, *span in self.spans() if page == n for r in self.doc.boxes(n, *span)
+                      if r[1] < view.clip[3] and r[3] > view.clip[1])
+        return Tint(n, rects, view.scale, view.clip, view.margin[:2]) if rects else None
+
     def open_source(self, n, x, y):
         """Open the line of LaTeX that made this spot in the editor (SyncTeX backward search)."""
         at = self.doc.view_to_typeset(n, x, y)
@@ -869,6 +942,7 @@ class Viewer:
         self.page = max(1, min(self.page, self.doc.pages))
         self.msg = "reloaded"
         self.contents = self.mark = self.hit = None   # they may have changed
+        self.pressed = self.dragged = self.selection = None
         if self.in_contents:
             self.in_contents = False
             self.open_contents()
@@ -926,8 +1000,13 @@ class Viewer:
         if mouse:
             if mouse.button in (64, 65, 66, 67):
                 self.wheel(1 if mouse.button % 2 else -1, sideways=mouse.button > 65)
-            elif mouse.button == 0 and not mouse.press and self.hints is None:
-                self.click(mouse)                          # act on release of the left button
+            elif mouse.button == 0 and self.hints is None:
+                if mouse.press:
+                    self.pressed, self.dragged, self.selection = mouse, None, None
+                else:
+                    self.release(mouse)
+            elif mouse.button == 32:
+                self.drag(mouse)
             return True
         self.scrolling = False
         if self.hints is not None:
@@ -942,6 +1021,8 @@ class Viewer:
             return False
         if count and k in ("\r", "\n", "g", "G"):
             self.jump(int(count))
+        elif k == "\x1b":
+            self.selection = None
         elif k in (":", "/"):
             self.input = [k, ""]
         elif k == "f":
@@ -1058,14 +1139,14 @@ class Viewer:
     def handle(self, keys, events=()):
         """Process one batch of input. Returns 'quit', 'draw', 'status', or None."""
         changed = self.apply(events)
-        before = self.state()
+        before, selection = self.state(), self.selection
         for k in keys:
             if not self.key(k):
                 return "quit"
         turned = self.force_draw or before != self.state()
         if turned and keys:
             self.quick, self.turned_at = self.moving(), self.clock()
-        if changed or turned or (self.late and not self.busy()):
+        if changed or turned or selection != self.selection or (self.late and not self.busy()):
             self.force_draw = False
             if not self.lag or self.frame_due():
                 return "draw"
