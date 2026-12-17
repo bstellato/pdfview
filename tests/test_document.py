@@ -211,6 +211,16 @@ def test_caret_goes_to_the_nearer_side_of_a_letter(sample):
     assert at == [at[0], at[0], at[0] + 1, at[0] + 1]
 
 
+def test_a_space_belongs_to_the_selection_only_when_it_is_crossed(sample):
+    doc = Document(sample)
+    (x0, y0, x1, y1), (after, *_) = doc.matches(4, "needle")[0][0], doc.matches(4, "here")[0][0]
+    start = doc.caret(4, x0, (y0 + y1) / 2)
+    assert [doc.passage(4, start, doc.caret(4, x, (y0 + y1) / 2)) for x in (x1 - 0.1, x1 + 0.5, after - 0.5)] == [
+        "Needle", "Needle", "Needle "]
+    assert doc.passage(4, doc.caret(4, after - 0.5, (y0 + y1) / 2), math.inf).startswith("here")
+    assert doc.passage(4, doc.caret(4, x0 - 0.5, (y0 + y1) / 2), math.inf).startswith("Needle")
+
+
 def test_caret_stays_in_the_column(columns):
     def before(x, y):
         return columns.passage(1, 0, columns.caret(1, x, y)).split("\n")[-1]

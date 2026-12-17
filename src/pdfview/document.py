@@ -67,6 +67,17 @@ class Line:
         return (math.hypot(max(self.reach[0] - x, 0, x - self.reach[1]), 2 * max(y0 - y, 0, y - y1)),
                 max(x0 - x, 0, x - x1), abs((y0 + y1) / 2 - y))
 
+    def caret(self, x):
+        """The gap between two characters nearest to x, as the index of the second one.
+
+        A space does not show, so it has two: one behind the word before it, and one in front of the next word."""
+        after, right = None, -math.inf                # the gap behind the character before, and where that ends
+        for i, x0, x1 in self.chars:
+            if x < (x0 + x1) / 2:
+                return after if after is not None and x - right < x0 - x else i
+            after, right = i + 1, x1
+        return self.end
+
 
 def in_lines(chars):
     """Characters (index, box), in the order of the text, as a list of Lines."""
@@ -373,7 +384,7 @@ class Document:
 
         None on a page without text."""
         line = min(self.lines(n), key=lambda line: line.distance(x, y), default=None)
-        return line and next((i for i, x0, x1 in line.chars if x < (x0 + x1) / 2), line.end)
+        return line and line.caret(x)
 
     def passage(self, n, start, end):
         """The text between two carets of a page. An end beyond the last one is the end of the page."""

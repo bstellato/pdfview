@@ -51,7 +51,7 @@ class Terminal:
         self.images, self.placed, self.part = {}, {}, None
         self.title = self.saved_title = "~"
         self.cursor, self.drawing = True, False
-        self.clipboard = None
+        self.copied = []                                   # everything that went to the clipboard
         self.pixels = False                                # the mouse reports pixels, not cells
         self.lost = 0                                      # images named but never received
 
@@ -99,7 +99,7 @@ class Terminal:
         elif text[:2] in (b"0;", b"2;"):
             self.title = text[2:].decode()
         elif text[:3] == b"52;":
-            self.clipboard = base64.b64decode(text.split(b";")[2]).decode()
+            self.copied.append(base64.b64decode(text.split(b";")[2]).decode())
 
     def mode(self, number, on):
         if number == 2026:
@@ -135,21 +135,22 @@ class Terminal:
             if name in self.images:
                 cursor = self.screens[-1].cursor
                 part = tuple(int(values[k]) for k in "xywh") if "w" in values else None
-                self.placed[name] = cursor.x, cursor.y, int(values["c"]), int(values["r"]), self.images[name], part
+                self.placed[name] = (cursor.x, cursor.y, int(values["c"]), int(values["r"]), self.images[name], part,
+                                     int(values.get("z", 0)))
             else:
                 self.lost += 1
                 os.write(self.fd, b"\x1b_Gi=%d;ENOENT\x1b\\" % name)
 
-    def mouse(self, x, y, press):
-        """What the left button sends at a place given in cells from the top left corner."""
+    def mouse(self, x, y, press, button=0):
+        """What the left button sends at a place given in cells from the top left corner. button 32: it moved there."""
         x, y = (round(x * CELL_W), round(y * CELL_H)) if self.pixels else (int(x) + 1, int(y) + 1)
-        return b"\x1b[<0;%d;%d%s" % (x, y, b"M" if press else b"m")
+        return b"\x1b[<%d;%d;%d%s" % (button, x, y, b"M" if press else b"m")
 
     def state(self):
         screen = self.screens[-1]
         rows = [[(c.data, c.fg, c.bg, c.bold, c.reverse, c.underscore)
                  for c in (screen.buffer[y][x] for x in range(self.cols))] for y in range(LINES)]
-        return {"at": self.at, "rows": rows, "images": list(self.placed.values()),
+        return {"at": self.at, "rows": rows, "images": sorted(self.placed.values(), key=lambda image: image[-1]),
                 "cursor": (screen.cursor.x, screen.cursor.y) if self.cursor else None}
 
 
@@ -175,7 +176,8 @@ def record(steps, home, env, split=0, setup=()):
     The setup steps run first and are not recorded.
     A step is a dict: "keys" to press, "every" so many seconds, then "hold" seconds of waiting;
     "pane" (0 or 1) gets this and all later input; "caption" (keys, text), "pointer" (x, y in cells
-    of the pane) and "press" (the mouse button, True or False) stay on screen until changed."""
+    of the pane) and "press" (the mouse button, True or False) stay on screen until changed. A pointer
+    that moves while the button is down drags."""
     if split:
         terminals = [start_shell(home, env, 0, split), start_shell(home, env, split + 1, COLS - split - 1)]
     else:
@@ -207,6 +209,8 @@ def record(steps, home, env, split=0, setup=()):
         overlay.update({k: step[k] for k in ("caption", "press") if k in step})
         if "pointer" in step:
             overlay["pointer"] = step["pointer"] and (active.at + step["pointer"][0], step["pointer"][1])
+            if overlay["press"] and step["pointer"]:
+                os.write(active.fd, active.mouse(*step["pointer"], True, button=32))
         if "press" in step:
             x, y = overlay["pointer"]
             os.write(active.fd, active.mouse(x - active.at, y, step["press"]))
@@ -264,7 +268,7 @@ def font_for(char, bold):
 
 @functools.lru_cache(64)
 def picture(png, width, height, part=None):
-    image = Image.open(io.BytesIO(png)).convert("RGB")
+    image = Image.open(io.BytesIO(png)).convert("RGBA")
     if part:
         image = image.crop((part[0], part[1], part[0] + part[2], part[1] + part[3]))
     return image.resize((width, height), Image.Resampling.LANCZOS)
@@ -313,8 +317,9 @@ def draw(state):
                         d.line((x, y + 22, x + CELL_W - 1, y + 22), fill=ink)
         if pane["cursor"]:
             block(at + pane["cursor"][0], pane["cursor"][1], DIM)
-        for col, row, cols, rows, png, part in pane["images"]:
-            image.paste(picture(png, cols * CELL_W, rows * CELL_H, part), corner(at + col, row))
+        for col, row, cols, rows, png, part, _ in pane["images"]:
+            shown = picture(png, cols * CELL_W, rows * CELL_H, part)
+            image.paste(shown, corner(at + col, row), shown)
 
     d.rectangle((0, HEIGHT - BOTTOM, WIDTH, HEIGHT), fill=BAR)
     d.line((0, HEIGHT - BOTTOM, WIDTH, HEIGHT - BOTTOM), fill=EDGE)

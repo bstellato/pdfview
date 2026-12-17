@@ -3,7 +3,7 @@
 Read PDFs in the terminal. Made for [Herdr](https://herdr.dev) panes, also with the app
 on another machine. Works in kitty and Ghostty too.
 
-![pdfview turning pages, scrolling, searching, following links, and jumping between LaTeX source and PDF in a terminal](https://github.com/user-attachments/assets/8d56f22b-81e6-4110-a351-f6cd046f70ab)
+![pdfview turning pages, scrolling, searching, selecting text, following links, and jumping between LaTeX source and PDF in a terminal](https://github.com/user-attachments/assets/c5d801f2-c452-46c5-b8c0-de43f9539a76)
 
 <sub>On screen: [Convex Optimization](https://web.stanford.edu/~boyd/cvxbook/) by Boyd and
 Vandenberghe, and the [OSQP paper](https://arxiv.org/abs/1711.08013).</sub>
