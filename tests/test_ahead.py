@@ -1,6 +1,7 @@
 """Sending pages ahead, checked against a model of the terminal's image memory."""
 import base64
 import io
+import itertools
 import random
 import re
 
@@ -8,7 +9,7 @@ import pdfgen
 import pytest
 from conftest import decode
 from PIL import Image, ImageChops, ImageStat
-from test_keys import DOWN, UP, Fake
+from test_keys import DOWN, LEFT, RIGHT, UP, Fake
 
 from pdfview import term, viewer
 from pdfview.document import Document
@@ -140,8 +141,9 @@ class Pane(Fake):
             page = self.drawn[args]
             top, bottom = max(0, lay.top), min(rows * cell[0], lay.top + lay.height)
             left = (lay.col0 - 1) * cell[1] * k
-            want = page.crop((0, (top - lay.top) * k, page.width, (bottom - lay.top) * k))
-            got = shown.crop((left, top * k, left + page.width, bottom * k))
+            x, width = (lay.left - lay.across[0]) * k, lay.box_cols * cell[1] * k
+            want = page.crop((x, (top - lay.top) * k, x + width, (bottom - lay.top) * k))
+            got = shown.crop((left, top * k, left + width, bottom * k))
             difference = ImageChops.difference(want, got)
             if sharp:                                 # PDFium rounds a little differently when it draws a part
                 assert max(high for _, high in difference.getextrema()) <= 16, \
@@ -149,7 +151,7 @@ class Pane(Fake):
             part = (bottom - top) / (rows * cell[0])
             assert part * sum(ImageStat.Stat(difference).mean) < 6, f"page {n} looks wrong"
             edge = 0 if sharp else 4                  # a rough picture may end a pixel early or late
-            shown.paste(background, (left - edge, max(0, top * k - edge), left + page.width + edge, bottom * k + edge))
+            shown.paste(background, (left - edge, max(0, top * k - edge), left + width + edge, bottom * k + edge))
         around = {color for _, color in shown.getcolors(1 << 24)}      # nothing but the pane around the pages
         assert all(max(abs(a - b) for a, b in zip(color, background, strict=True)) <= 12 for color in around), around
         held = {b"%d" % h.id for h in v.held.values()}
@@ -209,24 +211,29 @@ def test_the_old_page_goes_only_after_the_new_one_is_up(pane):
 
 def test_random_keys_always_end_on_the_right_sharp_page(sample, monkeypatch):
     monkeypatch.setattr(viewer, "WINDOW", 4000)       # the sample's pages are small
+    wheel = DOWN, DOWN, UP, UP, LEFT, RIGHT
     for seed in range(16):
         rng = random.Random(seed)
         pane = Pane(Document(sample), answers=seed % 4 > 0)
         for _ in range(60):
             what = rng.random()
             if what < 0.7:
-                key = rng.choice([*"nnnnppjjkkiowd0gGch\r", *[DOWN, UP] * 4]) if rng.random() < 0.95 else "r"
-                pane.press(*[key] * (rng.randrange(1, 12) if key in (DOWN, UP) else 1),
+                key = rng.choice([*"nnnnppjjkkiowd0gGch\r", *wheel * 2]) if rng.random() < 0.95 else "r"
+                pane.press(*[key] * (rng.randrange(1, 12) if key in wheel else 1),
                            after=rng.choice([0.01, 0.05, 1]), hear=rng.random() < 0.5)
                 if pane.v.in_contents and rng.random() < 0.3:
                     pane.press("q")
-                if pane.screen.lossy and len(pane.screen.shown) < len(pane.v.shown):
-                    # bands are missing until the terminal says why
-                    pane.hear() if pane.answers else pane.press("r")
+                if pane.v.lag:
+                    pane.now += viewer.FRAME
+                    pane.v.draw()                     # what was pressed in a glide shows with the next frame
+                if pane.screen.lossy and not pane.answers and len(pane.screen.shown) < len(pane.v.shown):
+                    pane.press("r")
+                for _ in range(3 if pane.screen.lossy and pane.answers else 0):
+                    pane.hear()                       # bands are missing until the terminal says so,
                     if pane.v.lag:
-                        pane.v.draw()                 # the next frame
+                        pane.v.draw()                 # and in a glide until the next frame
                 if pane.v.late:
-                    assert pane.v.busy() or pane.v.lag
+                    assert pane.v.flight or pane.v.lag
                 else:
                     pane.check(sharp=not pane.v.drafted)
                 if rng.random() < 0.3:
@@ -234,6 +241,7 @@ def test_random_keys_always_end_on_the_right_sharp_page(sample, monkeypatch):
             elif what < 0.73:
                 pane.press("q") if pane.v.in_contents else None
                 pane.v.still()
+                pane.hear()                           # else the next page may already show, with nothing to place
                 pane.screen.lose()
                 pane.press("n" if pane.v.page < 5 else "p")
                 pane.press("r") if not pane.answers else pane.rest()
@@ -612,3 +620,35 @@ def test_a_slow_link_gets_rough_pictures_while_it_glides(long):
     pane.now += 5
     pane.v.receipt(8)
     assert pane.v.cost == cost
+
+
+@pytest.mark.parametrize("zoom,most", [("w+", 0), ("w++++", 0), ("w++++++", 4)])
+def test_going_sideways_sends_next_to_nothing(long, zoom, most):
+    """Else all pictures change at once, and a terminal may show the edges between them."""
+    pane = Pane(long)
+    pane.press(*zoom)
+    pane.rest()
+    for way in (RIGHT, LEFT):
+        at, sent = pane.v.ox, []
+        for i in range(60):
+            before = pane.screen.sent
+            pane.press(way, after=0.02)
+            if i % 6 == 0:
+                pane.check(sharp=not most)
+            sent.append(pane.screen.sent > before)
+        assert pane.v.ox != at and sum(sent) <= most
+        pane.rest()
+        pane.check()
+
+
+@pytest.mark.parametrize("keys", ["w", "w++", "w++++", "w++++++++"])
+def test_a_long_document_at_high_zoom(long, keys):
+    """The terminal has room for what it gets, and the idle work ends, though there is more to prepare than fits."""
+    pane = Pane(long, size=(139, 40))
+    pane.press(*keys)
+    pane.rest()                                       # fails when it never ends
+    if len(keys) < 6:                                 # else the page to compare with is too large for Pillow
+        pane.check()
+    assert sum(4 * width * height for width, height in (h.shape for h in pane.v.held.values())) < 320e6
+    views = [views[0] for views in itertools.islice(pane.v.wanted(), 5)]
+    assert all(map(pane.v.fresh, views))              # the nearest ones are there

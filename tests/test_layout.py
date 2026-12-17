@@ -55,7 +55,7 @@ def test_pan_is_clamped():
 
 def shown_part(v, page):
     """The region of the page in the pane, in points."""
-    x0, _, x1, _ = v.clip(v.bands()[0], *page)
+    x0, x1 = (x / v.width * page[0] for x in (v.left, v.left + v.box_cols * v.cell_w))
     first, last = max(0, -v.top), min(v.height, v.rows * v.cell_h - v.top)
     return x0, first / v.height * page[1], x1, last / v.height * page[1]
 
@@ -108,7 +108,7 @@ def test_pictures_have_exactly_the_pixels_of_their_cells(kw, cell):
     sx, sy = v.scale(*page, 1.0)
     for band in v.bands():
         x0, y0, x1, y1 = v.clip(band, *page)
-        assert (x1 - x0) * sx == pytest.approx(v.box_cols * cell[1])
+        assert (x0 * sx, (x1 - x0) * sx) == pytest.approx(v.across)
         assert (y0 * sy, y1 * sy) == pytest.approx((band.start, band.end))
     assert sx == pytest.approx(sy, rel=0.02)                                # the page keeps its shape
 
@@ -123,6 +123,18 @@ def test_cell_to_page_matches_what_is_shown(kw):
     cw, ch = v.cell_size_on_page(*A4)
     assert first == pytest.approx((x0 + cw / 2, y0 + ch / 2))
     assert last == pytest.approx((x1 - cw / 2, y1 - ch / 2))
+
+
+@pytest.mark.parametrize("zoom", [1.0, 1.3, 2.9, 3.1, 8.0])
+def test_pictures_are_wider_than_the_pane(zoom):
+    starts = []
+    for ox in range(1001):
+        v = lay(fit_width=True, zoom=zoom, ox=ox / 1000)
+        start, width = v.across
+        assert 0 <= start <= v.left and v.left + v.box_cols * v.cell_w <= start + width <= v.width
+        assert width == min(v.width, layout.BAND_WIDTH * v.box_cols * v.cell_w)
+        starts.append(start)
+    assert len(set(starts)) <= max(1, zoom - 1)                             # they rarely change
 
 
 def test_a_shifted_page():

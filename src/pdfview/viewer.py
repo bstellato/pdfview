@@ -59,6 +59,7 @@ WHEEL_ROWS, WHEEL_COLUMNS = 3, 6      # per wheel event, as in Neovim
 SWIPE_SECONDS = 0.2   # wheel events closer together than this are one swipe, which goes one way
 CACHE_SIZE = 120
 HELD_BYTES = MAX_PNG  # images kept in the terminal, together: Herdr lost earlier ones after a large one
+HELD_PIXELS = 60_000_000  # and their pixels: kitty and Ghostty drop images above 320 MB, at 4 bytes each
 HELD_SECONDS = 120    # do not count on older ones: the app may have reconnected, and they are not sent again
 DOUBLE_SECONDS = 0.4  # two clicks closer together than this are a double-click
 FLIP_SECONDS = 0.3    # turns closer together than this are flipping, not reading
@@ -123,6 +124,15 @@ class Held:
     size: int              # bytes
     shape: tuple           # width and height in pixels
     sent: float            # when, on the viewer's clock
+
+    @property
+    def share(self):
+        return share(self.size, self.shape)
+
+
+def share(size, shape):
+    """How much of the room for images in the terminal one takes, between 0 and 1."""
+    return max(size / HELD_BYTES, shape[0] * shape[1] / HELD_PIXELS)
 
 
 def write_all(data):
@@ -316,9 +326,9 @@ class Viewer:
                 yield from (level(p, 2) for p in self.ahead_of_view(AHEAD))
             return
         yield from (level(p, 0) for p in near)
+        yield from (level(p, 0) for p in behind)
         if self.ahead:
             yield from (level(p, 1 if abs(p[0] - self.page) <= CLEAR else 2) for p in self.ahead_of_view(AHEAD))
-        yield from (level(p, 0) for p in behind)
 
     def ahead_of_view(self, pages):
         """The bands that come next in the direction of reading, up to so many pages from this one."""
@@ -332,7 +342,7 @@ class Viewer:
         if self.hints is not None or self.busy():
             return False
         near = list(self.shown)
-        for views in self.wanted():
+        for views in itertools.islice(self.wanted(), CACHE_SIZE):      # more would push each other out, forever
             have = self.best(views)
             if have:
                 near.append(have)
@@ -379,18 +389,18 @@ class Viewer:
             self.apply((self.read(0.1) or ([], []))[1])
 
     # --- images in the terminal -------------------------------------------
-    def make_room(self, size, keep):
-        """Free the oldest held images not in keep until size more bytes fit. Returns whether they do.
+    def make_room(self, pngs, keep):
+        """Free the oldest held images not in keep until these fit. Returns whether they do.
 
         Frees nothing when that would not be enough: two neighbors could otherwise evict each other forever."""
-        excess = sum(h.size for h in self.held.values()) + size - HELD_BYTES
+        excess = sum(h.share for h in self.held.values()) + sum(share(len(p), png_size(p)) for p in pngs) - 1
         spare = [view for view in self.held if view not in keep]
-        if excess > sum(self.held[view].size for view in spare):
+        if excess > sum(self.held[view].share for view in spare):
             return False
         for view in spare:
             if excess <= 0:
                 break
-            excess -= self.held[view].size
+            excess -= self.held[view].share
             self.write(term.free(self.held.pop(view).id))
         return True
 
@@ -422,7 +432,7 @@ class Viewer:
 
     def upload(self, view, png, keep):
         """Send an image ahead of time. Returns False when the terminal has it or there is no room."""
-        if self.fresh(view) or view in self.shown or not self.make_room(len(png), keep):
+        if self.fresh(view) or view in self.shown or not self.make_room([png], keep):
             return False
         self.trace.lap()
         self.write(self.send(view, png))
@@ -559,7 +569,7 @@ class Viewer:
         self.rows = None
         out.append(self.link_cells([] if self.drafted or not places else self.web_links()))
         if pngs and self.ahead:
-            if not self.make_room(sum(map(len, pngs.values())), {*self.shown, *places}):
+            if not self.make_room(pngs.values(), {*self.shown, *places}):
                 self.forget_hidden()                  # a page to read comes first
                 pngs.update({view: self.render(view) for view in places if view not in self.held})
             out += [self.send(view, png) for view, png in pngs.items()]
@@ -577,7 +587,7 @@ class Viewer:
         self.last_bottom = bottom
         if any(out):                                  # the last frames of a glide move by less than a pixel
             self.write(b"".join([term.SYNC_BEGIN, *out, term.SYNC_END]))
-        if sum(held.size for held in self.held.values()) > HELD_BYTES:
+        if sum(held.share for held in self.held.values()) > 1:
             self.forget_hidden()
         self.active_at = self.clock()
         self.trace.log("glide" if gliding else "draft" if self.drafted else "send" if pngs else "place", self.page,
@@ -587,10 +597,11 @@ class Viewer:
     def part(shape, lay, s):
         """The (x, y, width, height) that a slice shows of an image of this shape, in pixels of the image."""
         width, height = shape
-        band = lay.bands()[s.band]
-        k = height / (band.above + band.end - band.start + band.below)
-        y = round(s.skip * k)
-        return 0, y, width, min(height - y, round(s.rows * lay.cell_h * k))
+        band, (start, across) = lay.bands()[s.band], lay.across
+        kx, ky = width / across, height / (band.above + band.end - band.start + band.below)
+        x, y = round((lay.left - start) * kx), round(s.skip * ky)
+        w, h = round(lay.box_cols * lay.cell_w * kx), round(s.rows * lay.cell_h * ky)
+        return x, y, min(w, width - x), min(h, height - y)
 
     def draw_contents(self):
         """The table of contents in place of the page. The terminal keeps the page's image, so closing is instant."""

@@ -4,17 +4,18 @@ A terminal places images on whole cells, and shows any part of one. So a page go
 pictures, and scrolling only names other parts of them. It is cut into bands, because
 everything else waits while a picture is on its way. A band also has the first row of the next
 one, or an empty margin at the edge of the page: two pictures can then always meet between two
-rows of cells."""
+rows of cells. They are wider than the pane, so going sideways sends nothing either."""
 import math
 from dataclasses import dataclass
 
 ZOOM_MIN, ZOOM_MAX = 0.25, 8.0
 BAND_ROWS = 10
+BAND_WIDTH = 3             # at most this many times what the pane shows
 
 
 @dataclass(frozen=True)
 class Band:
-    """One picture of a page: all that is shown of its width, from start to end in display pixels from its top."""
+    """One picture of a page, from start to end in display pixels from its top. See Layout.across for its width."""
     start: int
     end: int
     above: int             # empty pixels above the page, part of the picture
@@ -66,6 +67,20 @@ class Layout:
         hidden = min(round(self.oy * self.height), self.height - self.box_rows * self.cell_h)
         return (self.row0 - 1) * self.cell_h - hidden + self.shift
 
+    @property
+    def left(self):
+        """Where the pane starts on the page, in display pixels from the left edge of the page."""
+        return min(round(self.ox * self.width), self.width - self.box_cols * self.cell_w)
+
+    @property
+    def across(self):
+        """The part of the page's width that its pictures have: (start, width) in display pixels.
+
+        All of it, or for a very wide page a part, which changes once for every pane of way."""
+        pane = self.box_cols * self.cell_w
+        width = min(self.width, BAND_WIDTH * pane)
+        return max(0, min(round(self.left / pane - 1) * pane, self.width - width)), width
+
     def bands(self):
         """The pictures this page is cut into, from its top."""
         row, size = self.cell_h, BAND_ROWS * self.cell_h
@@ -89,13 +104,13 @@ class Layout:
 
     def clip(self, band, page_w, page_h):
         """The part of the page in a band, in page points: x0, y0, x1, y1."""
-        x0 = min(round(self.ox * self.width), self.width - self.box_cols * self.cell_w)
+        x0, width = self.across
         return (x0 / self.width * page_w, band.start / self.height * page_h,
-                (x0 + self.box_cols * self.cell_w) / self.width * page_w, band.end / self.height * page_h)
+                (x0 + width) / self.width * page_w, band.end / self.height * page_h)
 
     def quality(self, band, wanted, max_pixels):
         """Image pixels per display pixel: as wanted, or less for a very large picture."""
-        return min(wanted, (max_pixels / (self.box_cols * self.cell_w * (band.end - band.start))) ** 0.5)
+        return min(wanted, (max_pixels / (self.across[1] * (band.end - band.start))) ** 0.5)
 
     def scale(self, page_w, page_h, quality):
         """Image pixels per point, across and down. The two differ by under one cell over the page."""

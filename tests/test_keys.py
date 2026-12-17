@@ -640,7 +640,7 @@ def test_preload_renders_neighbors_one_per_tick(f):
     for i in range(1, 13):
         assert f.v.preload() is True and len(f.v.cache) == before + i
     assert [(view.page, view.rough) for view in list(f.v.cache)[before:]] == \
-        [(4, False)] * 4 + [(5, True)] * 4 + [(2, False)] * 4
+        [(4, False)] * 4 + [(2, False)] * 4 + [(5, True)] * 4
     assert f.v.preload() is False
     assert f.v.page == 3 and f.v.oy == 0.0                            # view untouched
 

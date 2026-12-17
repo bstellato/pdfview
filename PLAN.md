@@ -150,6 +150,8 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
     Pages are cut into bands of ten rows for that reason.
   - An image can only be placed on whole cells. Bands have a row in common, and pages an
     empty row around them, so two pictures always meet between two rows (`layout.py`).
+  - Bands are as wide as the page, up to three times the pane. As wide as the pane, a step
+    sideways replaced all of them, and in Herdr the edges between them showed.
   - While it glides, one picture at a time is on its way, and at most one is drawn per frame
     (under 10 ms for a paper; 38 ms for the slowest 3% of the bands in 60 large files).
     On a link that takes more than 0.5 s per MB, that picture is a rough one.
