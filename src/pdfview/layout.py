@@ -2,9 +2,12 @@
 
 A terminal places images on whole cells, and shows any part of one. So a page goes out as
 pictures, and scrolling only names other parts of them. It is cut into bands, because
-everything else waits while a picture is on its way. A band also has the first row of the next
-one, or an empty margin at the edge of the page: two pictures can then always meet between two
-rows of cells. They are wider than the pane, so going sideways sends nothing either."""
+everything else waits while a picture is on its way. A band also has the first two rows of the
+next one, or an empty margin at the edge of the page: two pictures can then always meet between
+two rows of cells, and the upper one also covers the first row of the lower one. Where they meet,
+the terminal then never shows what is behind them, even when it draws an edge a fraction of a
+pixel short or shows a frame half done. They are wider than the pane, so going sideways sends
+nothing either."""
 import math
 from dataclasses import dataclass
 
@@ -33,6 +36,7 @@ class Slice:
     row: int               # 1-based
     rows: int
     skip: int
+    over: int = 0          # rows of the next slice that its picture covers too: 1 where another band follows
 
 
 @dataclass(frozen=True)
@@ -89,7 +93,7 @@ class Layout:
         """The pictures this page is cut into, from its top."""
         row, size = self.cell_h, BAND_ROWS * self.cell_h
         count = max(1, round(self.height / size))
-        return [Band(0 if k == 0 else k * size, self.height if k == count - 1 else (k + 1) * size + row,
+        return [Band(0 if k == 0 else k * size, self.height if k == count - 1 else (k + 1) * size + 2 * row,
                      row if k == 0 else 0, row if k == count - 1 else 0) for k in range(count)]
 
     def slices(self):
@@ -102,7 +106,7 @@ class Layout:
             k = max(0, min(len(bands) - 1, y // (BAND_ROWS * row)))
             band = bands[k]
             stop = end if k == len(bands) - 1 else min(end, math.ceil((bands[k + 1].start + top) / row))
-            out.append(Slice(k, r + 1, stop - r, y - band.start + band.above))
+            out.append(Slice(k, r + 1, stop - r, y - band.start + band.above, int(stop < end)))
             r = stop
         return out
 

@@ -70,7 +70,7 @@ def test_scale_and_the_pixel_cap():
     assert v.scale(*A4, 2.0) == pytest.approx((2.0, 2.0))                   # 600 px shown at 2x
     band = v.bands()[0]
     assert v.quality(band, 2.0, 10_000_000) == 2.0
-    assert v.quality(band, 2.0, 600 * 220) == pytest.approx(1.0, rel=0.03)  # capped
+    assert v.quality(band, 2.0, 600 * 240) == pytest.approx(1.0, rel=0.03)  # capped
 
 
 VIEWS = [{}, {"zoom": 1.3}, {"zoom": 4.0, "ox": 0.2, "oy": 0.6}, {"fit_width": True}, {"fit_width": True, "oy": 0.21},
@@ -84,12 +84,13 @@ def test_slices_show_every_row_of_the_page_once(kw, cell, page):
     v = layout.compute(97, 40, cell, page, **kw)
     bands, ch, row = v.bands(), cell[0], None
     assert bands[0].start == 0 and bands[-1].end == v.height
-    assert all(b.start < a.end <= b.start + ch for a, b in zip(bands, bands[1:], strict=False))     # a row in common
-    for s in v.slices():
+    assert all(a.end == b.start + 2 * ch for a, b in zip(bands, bands[1:], strict=False))     # two rows in common
+    for s, after in zip(v.slices(), [*v.slices()[1:], None], strict=True):
         assert s.rows >= 1 and (row is None or s.row == row)              # without a gap or an overlap
+        assert s.over == (after is not None)                              # its picture covers a row of the next
         band = bands[s.band]
         picture = band.above + band.end - band.start + band.below
-        assert 0 <= s.skip and s.skip + s.rows * ch <= picture            # only what the picture has
+        assert 0 <= s.skip and s.skip + (s.rows + s.over) * ch <= picture  # only what the picture has
         assert (s.row - 1) * ch - v.top == band.start - band.above + s.skip      # at its place on the page
         row = s.row + s.rows
     if v.slices():

@@ -647,7 +647,9 @@ class Viewer:
         where = {}
         for view, (lay, s) in places.items():
             shape = png_size(pngs[view]) if view in pngs else self.held[view].shape
-            where[view] = s.row, lay.col0, lay.box_cols, s.rows, self.part(shape, lay, s), int(isinstance(view, Tint))
+            tinted = isinstance(view, Tint)           # see-through: twice over a row would make a line
+            rows = s.rows if tinted else s.rows + s.over
+            where[view] = s.row, lay.col0, lay.box_cols, rows, self.part(shape, lay, s, rows), int(tinted)
         if self.ahead:
             out.append(self.show(where, rising))
         else:
@@ -667,13 +669,13 @@ class Viewer:
                        new=len(pngs))
 
     @staticmethod
-    def part(shape, lay, s):
-        """The (x, y, width, height) that a slice shows of an image of this shape, in pixels of the image."""
+    def part(shape, lay, s, rows):
+        """The (x, y, width, height) that rows from a slice show of an image of this shape, in its pixels."""
         width, height = shape
         band, (start, across) = lay.bands()[s.band], lay.across
         kx, ky = width / across, height / (band.above + band.end - band.start + band.below)
         x, y = round((lay.left - start) * kx), round(s.skip * ky)
-        w, h = round(lay.box_cols * lay.cell_w * kx), round(s.rows * lay.cell_h * ky)
+        w, h = round(lay.box_cols * lay.cell_w * kx), round(rows * lay.cell_h * ky)
         return x, y, min(w, width - x), min(h, height - y)
 
     def draw_contents(self):

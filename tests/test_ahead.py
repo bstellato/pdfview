@@ -68,15 +68,15 @@ class Screen:
             assert first[b"a"] == b"t"
             self.images[first[b"i"]] = base64.b64decode(b"".join(parts))
 
-    def paint(self, cols, rows, cell, k, background):
-        """What the pane shows, with k pixels for every display pixel."""
+    def paint(self, cols, rows, cell, k, background, short=0):
+        """What the pane shows, with k pixels for every display pixel; each picture `short` pixels short."""
         out = Image.new("RGB", (cols * cell[1] * k, rows * cell[0] * k), background)
         for image_id, (row, col, c) in sorted(self.shown.items(), key=lambda item: item[1][2].get("z", 0)):
             image = Image.open(io.BytesIO(self.images[image_id])).convert("RGBA")
             assert c["x"] + c["w"] <= image.width and c["y"] + c["h"] <= image.height, "a part outside the image"
             part = image.crop((c["x"], c["y"], c["x"] + c["w"], c["y"] + c["h"]))
             size = c["c"] * cell[1] * k, c["r"] * cell[0] * k
-            part = part if part.size == size else part.resize(size)
+            part = (part if part.size == size else part.resize(size)).crop((0, 0, size[0], size[1] - short))
             out.paste(part, ((col - 1) * cell[1] * k, (row - 1) * cell[0] * k), part)
         return out
 
@@ -502,6 +502,21 @@ def test_trace(sample, monkeypatch, tmp_path):
     frames = [word for word in words if word != "receipt"]
     assert frames[:2] == ["send", "ahead"] and frames[-2:] == ["place", "draft"] and "receipt" in words
     assert "kB=" in log.read_text() and "write_ms=" in log.read_text()
+
+
+def test_a_terminal_that_draws_pictures_a_pixel_short_shows_no_line(long):
+    pane = Pane(long)
+    pane.rest()
+    pane.scroll(*[DOWN] * 4)
+    v, k = pane.v, round(viewer.quality(pane.v.cell))
+    rows, (_, lay), (ch, cw) = v.layout().rows, v.in_view()[0], v.cell
+    slices = lay.slices()
+    assert len(slices) > 1
+    exact, short = (pane.screen.paint(pane.size[0], rows, v.cell, k, v.bg, short) for short in (0, 1))
+    end = slices[-1].row - 1 + slices[-1].rows               # the last picture ends with the pane: not a seam
+    left, right = (lay.col0 - 1) * cw * k, (lay.col0 - 1 + lay.box_cols) * cw * k
+    box = left, (slices[0].row - 1) * ch * k, right, end * ch * k - 1
+    assert ImageChops.difference(exact.crop(box), short.crop(box)).getbbox() is None
 
 
 def test_a_short_wait_ends_on_time_or_at_once_when_a_key_comes():
