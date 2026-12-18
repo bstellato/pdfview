@@ -63,7 +63,7 @@ def glides(events, starts=None):
 def spread(frames):
     """How much the speed of the screen varies from frame to frame, relative to its average over 0.1 s."""
     speeds = [((t1 + t0) / 2, (y1 - y0) / (t1 - t0)) for (t0, y0), (t1, y1) in itertools.pairwise(frames)
-              if t1 > t0]
+              if t1 - t0 > 0.005]                   # not the end of a glide and the start of the next
     near = [statistics.mean(v for u, v in speeds if abs(u - t) <= 0.05) for t, _ in speeds]
     pairs = [(v, m) for (_, v), m in zip(speeds, near, strict=True) if abs(m) > 1]
     if len(pairs) < 4:

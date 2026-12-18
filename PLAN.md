@@ -212,8 +212,18 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
     A flick of 12,000 px/s right after focus still outruns a 1.6 MB/s link: it needs about
     37 bands a second in 15 colors. A frame also waits for each picture sent before it, 12 to
     25 ms on that link, so frames come less evenly while pictures go out.
+  - Large files: a 714-page book, a thesis, and two slide decks of 20 and 189 pages full of
+    pictures. Frames keep the beat (the slowest 5% within 17 ms). On the decks a band in 15
+    colors takes 17 ms to render, up to 45, and the odd frame of a swipe comes 25 to 90 ms late.
+    Sending all ten pages ahead in 15 colors, instead of three and the rest at half
+    resolution, keeps those late frames rarer: the half-resolution bands had to be rendered
+    again mid-swipe.
   - Not done: 120 frames a second (Herdr would carry twice the placements, and most displays
-    are 60 Hz), and rendering in a background thread (a band takes 2 to 4 ms).
+    are 60 Hz), and rendering in a background thread (a band takes 2 to 4 ms on a paper; it
+    would help on slides full of pictures).
+  - [ ] **Bands full of photos.** A sharp band of such a slide can pass 1.5 MB: one slide on
+    screen then holds more than Herdr's 2.5 MB, and nothing is sent ahead, before this change
+    as after. A cap on the size of a band, rendering it coarser, would fix it.
 
 ## 4. Table of contents view
 
