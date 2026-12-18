@@ -69,8 +69,7 @@ FRAME = 1 / 60        # seconds between two pictures of a glide: one for each re
 # How a picture is drawn: (quality relative to the normal one, few colors). Sharp; in 15 shades or colors, which
 # on text looks the same and takes half the bytes; and rough, for flipping, at half the resolution.
 LEVELS = ((1.0, False), (1.0, True), (0.5, True))
-AHEAD = 10            # pages sent ahead in the direction of reading: the next one sharp, up to
-CLEAR = 3             # this one in few colors, and then rough ones
+AHEAD = 10            # pages sent ahead in the direction of reading: the next one sharp, the others in few colors
 WINDOW = 100_000      # image bytes on their way before more has to wait: a key press queues up behind them
 ANSWER_SECONDS = 3.0  # no receipt for this long: the terminal does not answer
 # Seconds per image byte on the way to the terminal, from which a picture sent during a glide makes it stop for
@@ -234,11 +233,12 @@ class Viewer:
         self.heading = 1                 # direction of reading: 1 or -1
         self.quick = False               # the last two turns came close together
         self.turned_at = self.active_at = float("-inf")
-        self.flight = {}                 # receipt number -> bytes of image data sent, not yet confirmed
+        self.flight = {}                 # receipt number -> (bytes of image data, when sent, alone on the link)
         self.receipts = 0                # the last number used
         self.answers = False             # the terminal sends receipts
         self.answer_at = 0.0             # when one was last asked for or came in
         self.trip = math.inf             # seconds until an answer, with nothing to carry
+        self.link_free = 0.0             # when the link will have carried what was sent, at self.cost
         self.cost = 0.0                  # seconds that the link and the terminal take for an image byte
         self.trace = Trace(os.environ.get("PDFVIEW_TRACE"))
         self.shown_title = None
@@ -358,14 +358,16 @@ class Viewer:
         if self.moving() or self.lag:                 # a sharp page now would hold up the next turn
             if self.ahead and self.answers:
                 shown = [(n, lay, lay.bands()[s.band]) for n, lay in self.in_view() for s in lay.slices()]
-                yield from (level(p, self.passing()) for p in [*shown, *near])     # better ones for what shows
+                empty = [p for p in shown if not self.best(level(p, len(LEVELS) - 1))]
+                # What is missing on screen, what comes into view next, and then better ones for what shows.
+                yield from (level(p, self.passing()) for p in [*empty, *near, *shown])
                 if not self.scrolling:                # rough pages to flip to; a glide would wait behind them
                     yield from (level(p, 2) for p in self.ahead_of_view(AHEAD))
             return
         yield from (level(p, 0) for p in near)
         yield from (level(p, 0) for p in behind)
         if self.ahead:
-            yield from (level(p, 1 if abs(p[0] - self.page) <= CLEAR else 2) for p in self.ahead_of_view(AHEAD))
+            yield from (level(p, 1) for p in self.ahead_of_view(AHEAD))     # a glide shows no rough ones
 
     def ahead_of_view(self, pages):
         """The bands that come next in the direction of reading, up to so many pages from this one."""
@@ -397,28 +399,35 @@ class Viewer:
     # --- what is on its way to the terminal --------------------------------
     def ask_receipt(self, size):
         """The bytes that make the terminal confirm size bytes of image data, written right after them."""
+        now = self.clock()
         self.receipts += 1
-        self.flight[self.receipts] = size
-        self.answer_at = self.clock()
+        self.flight[self.receipts] = size, now, not self.flight
+        self.answer_at, self.link_free = now, max(self.link_free, now) + size * self.cost
         return term.receipt(self.receipts)
 
     def receipt(self, n):
         """Everything up to question n has arrived."""
-        took = self.clock() - self.answer_at
-        if list(self.flight) == [n]:                  # it had the link for itself
+        size, sent, alone = self.flight.get(n, (0, 0.0, False))
+        took = self.clock() - sent
+        if alone:                                     # nothing was ahead of it on the link
             self.trip = min(self.trip, took)
-            if self.flight[n] > 5000:
-                self.cost = (self.cost + (took - self.trip) / self.flight[n]) / 2
-                self.trace.log("receipt", self.page, kB=self.flight[n] / 1000, ms=1000 * took, s_per_MB=1e6 * self.cost)
+            if size > 5000:
+                self.cost = (self.cost + (took - self.trip) / size) / 2
+                self.trace.log("receipt", self.page, kB=size / 1000, ms=1000 * took, s_per_MB=1e6 * self.cost)
         self.answers, self.answer_at = True, self.clock()
-        self.flight = {k: size for k, size in self.flight.items() if k > n}
+        self.flight = {k: v for k, v in self.flight.items() if k > n}
+        if not self.flight:
+            self.link_free = min(self.link_free, self.clock())       # it was quicker than it seemed
 
     def busy(self):
         """True while so much is on its way that another image would only make key presses wait longer."""
         if self.flight and self.clock() - self.answer_at > ANSWER_SECONDS:
             self.flight, self.answers = {}, False     # the app is gone, or this terminal never answers
-        # Every frame of a glide waits for what was sent before it: then only one picture at a time.
-        return self.answers and sum(self.flight.values()) > (0 if self.lag else WINDOW)
+        if not self.answers:
+            return False
+        # A frame or a key press waits for what was sent before it: so no more than the link carries in a frame.
+        # The answers take longer, on a link that is far away: they would hold up the pictures that come next.
+        return sum(size for size, _, _ in self.flight.values()) > WINDOW or self.link_free - self.clock() > FRAME
 
     def settle(self):
         """Wait for receipts still to come: whoever reads the keyboard next would take them for keys."""
@@ -452,6 +461,7 @@ class Viewer:
         view = next((v for v, h in self.held.items() if h.id == image_id), None)
         if view is None:
             return False
+        self.trace.log("lost", view.page)
         del self.held[view]
         self.forget_hidden()                          # the others may be gone too
         return self.shown.pop(view, None) is not None
@@ -593,12 +603,12 @@ class Viewer:
         draft = gliding or self.moving() and (self.quick or self.scrolling or any(
             self.best([self.view(n, lay, band, k) for k in (1, 2)]) for n, lay, band, _ in slices))
         self.trace.lap()
-        places, pngs, waiting, levels, tints = {}, {}, False, [], {}
+        places, pngs, waiting, levels, tints = {}, {}, 0, [], {}
         for n, lay, band, s in slices:
             view, best = self.choose(n, lay, band, draft)
             if not self.fresh(view):
                 if draft and not new_screen and (self.busy() or gliding and pngs):
-                    waiting = True
+                    waiting += 1
                     continue
                 if not draft and pngs and not new_screen:      # sharpen one after another: a key press may come
                     view = self.best([self.view(n, lay, band, k) for k in (1, 2)]) or view
@@ -616,7 +626,7 @@ class Viewer:
         places.update(tints)
         pngs.update({over: self.render(over) for over in tints if not self.fresh(over)})
         render_ms = self.trace.lap()
-        self.late = waiting
+        self.late = bool(waiting)
         if waiting and not gliding:
             self.draw_status()
             return
@@ -653,7 +663,8 @@ class Viewer:
         self.active_at = self.clock()
         self.trace.log("glide" if gliding else "draft" if self.drafted else "send" if pngs else "place", self.page,
                        render_ms=render_ms, kB=sum(len(o) for o in out) / 1000, write_ms=self.trace.lap(),
-                       y=self.travel + self.lag, few=levels.count(1), half=levels.count(2))
+                       y=self.travel + self.lag, few=levels.count(1), half=levels.count(2), holes=waiting,
+                       new=len(pngs))
 
     @staticmethod
     def part(shape, lay, s):

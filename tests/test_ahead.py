@@ -499,7 +499,8 @@ def test_trace(sample, monkeypatch, tmp_path):
     pane.press("n")
     pane.press("n", after=0.05)
     words = [line.split()[1] for line in log.read_text().splitlines()]
-    assert words[:2] == ["send", "ahead"] and words[-2:] == ["place", "draft"]
+    frames = [word for word in words if word != "receipt"]
+    assert frames[:2] == ["send", "ahead"] and frames[-2:] == ["place", "draft"] and "receipt" in words
     assert "kB=" in log.read_text() and "write_ms=" in log.read_text()
 
 
@@ -634,23 +635,28 @@ def test_a_glide_sends_only_what_it_shows_and_the_pane_after(long, monkeypatch):
     assert max(sending for _, sending in sent) > pane.v.page + 3          # pages to flip to come at rest
 
 
-def test_one_picture_at_a_time_is_on_its_way_while_it_glides(long):
-    pane = Pane(long)
-    pane.rest()
+@pytest.mark.parametrize("cost", [1.0, 0.1e-6])
+def test_a_glide_waits_for_the_link_but_not_for_answers(long, cost):
+    pane = Pane(long)                                 # nothing sent ahead yet
+    pane.v.cost = cost                                # seconds per byte: a picture takes the whole glide, or little
     pane.v.handle([DOWN] * 8)
     pane.v.draw()
+    most = 0
     while pane.v.lag:                                 # the terminal never confirms
         pane.now += 1 / 60
         if pane.v.idle() == "draw":
             pane.v.draw()
-        assert len(pane.v.flight) <= 1
         pane.v.idle()
+        if pane.v.lag:                                # at rest, the link is for what comes next
+            most = max(most, len(pane.v.flight))
+            assert sum(size for size, _, _ in pane.v.flight.values()) <= viewer.WINDOW + 100_000
+    assert most == 1 if cost == 1.0 else most > 1
 
 
 def test_a_glide_does_not_wait_for_a_busy_link(long, monkeypatch):
     monkeypatch.setattr(viewer, "WINDOW", 500)
     pane = Pane(long)
-    pane.v.flight, pane.v.answer_at = {99: 10_000}, pane.now
+    pane.v.flight, pane.v.answer_at = {99: (10_000, pane.now, True)}, pane.now
     pane.v.handle([DOWN] * 8)
     pane.now += 1 / 60
     pane.v.draw()
@@ -684,8 +690,7 @@ def test_a_slow_link_gets_rough_pictures_while_it_glides(long):
     pane = Pane(long)
     pane.v.trip, pane.v.cost, pane.v.flight, size = 0.02, 0.0, {}, 100_000          # 20 ms is the way there
     for seconds, level in ((0.03, 0), (0.22, 2), (0.22, 2), (0.02, 1), (0.02, 1), (0.02, 1), (0.02, 0)):
-        pane.v.flight = {7: size}
-        pane.v.answer_at = pane.now
+        pane.v.flight = {7: (size, pane.now, True)}
         pane.now += seconds
         pane.v.receipt(7)
         pane.v.scrolling = True
@@ -693,7 +698,7 @@ def test_a_slow_link_gets_rough_pictures_while_it_glides(long):
     pane.v.scrolling = False
     assert pane.v.passing() == 2                      # pages flipped by do not stay
     cost = pane.v.cost
-    pane.v.flight = {8: size, 9: size}                # two at once say nothing about the link
+    pane.v.flight = {8: (size, pane.now, False)}      # one behind another says nothing about the link
     pane.now += 5
     pane.v.receipt(8)
     assert pane.v.cost == cost
