@@ -550,6 +550,31 @@ def test_every_frame_of_a_glide_is_whole(long, keys):
     pane.check()
 
 
+@pytest.mark.parametrize("keys", ["", "w"])
+def test_a_terminal_that_draws_in_the_middle_of_a_frame_shows_no_gap(long, keys):
+    """Each step of each frame, as a terminal that draws between two of them would show it."""
+    pane = Pane(long, page=3)
+    pane.press(*keys)
+    pane.rest()
+    screen, frames = pane.screen, []
+
+    def covered():
+        return {row + k for row, _, asked in screen.shown.values() if not asked.get("z") for k in range(asked["r"])}
+
+    def write(data):
+        before = covered()
+        frames.append([])
+        for m in re.finditer(rb"\x1b_G[^\x1b]*\x1b\\|\x1b\[2J|\x1b\[\d+;\d+H", data):
+            screen.write(m.group(0))
+            frames[-1].append(covered())
+        frames[-1] = [(before & frames[-1][-1]) - step for step in frames[-1]] if frames[-1] else []
+
+    pane.v.write = write
+    for way in (DOWN, UP):
+        pane.scroll(*[way] * 30, check=False)
+    assert sum(map(len, frames)) > 100 and not any(map(any, frames))
+
+
 def test_pages_of_different_shapes_meet(tmp_path):
     path = tmp_path / "mixed.pdf"
     sizes = [(600, 800), (800, 600), (300, 1200), (600, 800)]

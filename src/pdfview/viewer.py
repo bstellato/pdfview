@@ -456,12 +456,15 @@ class Viewer:
         self.trace.log("ahead", view.page, kB=len(png) / 1000, write_ms=self.trace.lap())
         return True
 
-    def show(self, places):
+    def show(self, places, rising=False):
         """The bytes that show these places, {view: (row, col, cols, rows, part, layer)}, and nothing else.
 
-        New ones first, so the pane is never empty."""
-        out = [term.move(*place[:2]) + term.place(self.held[view].id, *place[2:], report=True)
-               for view, place in places.items() if self.shown.get(view) != place]
+        New ones first, so the pane is never empty. A terminal may also draw between two of them. While the
+        pages rise, the lowest goes first, else the highest: then two pictures never leave a row between them."""
+        moved = sorted((view for view, place in places.items() if self.shown.get(view) != place),
+                       key=lambda view: (places[view][5], -places[view][0] if rising else places[view][0]))
+        out = [term.move(*places[view][:2]) + term.place(self.held[view].id, *places[view][2:], report=True)
+               for view in moved]
         for view in self.shown:
             if view not in places and view in self.held:       # a drag makes many tints, each for a moment
                 out.append(term.free(self.held.pop(view).id) if isinstance(view, Tint)
@@ -554,6 +557,7 @@ class Viewer:
             self.glide()
         self.layout()
         lays = self.in_view()
+        rising = bool(self.lays) and (lays[0][0], -lays[0][1].top) > (self.lays[0][0], -self.lays[0][1].top)
         if self.dragged:                              # what is under the mouse may have scrolled away
             self.lays = lays
             self.drag(self.dragged)
@@ -611,7 +615,7 @@ class Viewer:
             shape = png_size(pngs[view]) if view in pngs else self.held[view].shape
             where[view] = s.row, lay.col0, lay.box_cols, s.rows, self.part(shape, lay, s), int(isinstance(view, Tint))
         if self.ahead:
-            out.append(self.show(where))
+            out.append(self.show(where, rising))
         else:
             out += [term.move(*place[:2]) + term.image(pngs[view], *place[2:]) for view, place in where.items()]
         bottom = self.bottom()
