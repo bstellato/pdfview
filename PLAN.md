@@ -163,6 +163,34 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
   | 1.6 MB/s | 131 ms | 68 ms | 33 ms |
   | 10 MB/s | 30 ms | 27 ms | 29 ms |
 
+- [x] **Smoother scrolling, and no lines across the page** (2026-12-18). `bench/scroll.py`
+  measures it, from a `PDFVIEW_TRACE` log of a real swipe or with a terminal played in a pty.
+  - The glide eased toward its target with a lag that decayed by e every 0.11 s. Each wheel
+    event set off a new burst, so at 10 events a second the speed swung between 740 and
+    1760 px/s, and the page crept on for 0.6 to 0.9 s after the last one. Each step now has
+    its own curve: it starts at the speed the screen has, ends at rest on its target, and lasts
+    three times the usual gap between steps (0.1 to 0.25 s). The speed holds within 1180 and
+    1260 px/s, and the page stops 0.1 to 0.25 s after the last step. Steps that arrive
+    together (a trackpad flick) count as one.
+  - Frames were timed from the frame before, so they came every 18 to 19 ms, out of step with
+    a 60 Hz display. They are on a fixed beat now. macOS also woke pdfview up to half a
+    timeout late (timer coalescing): 5% of the frames came after 23 to 25 ms. Short waits go
+    in shrinking steps, and the worst frame comes after 17.5 ms.
+  - The lines were not in the pictures: each band is the same as the page rendered whole, to
+    2/255. Two things drew them. A half-resolution band next to a sharp one shows its edge;
+    while it glides, a picture on screen is now sharp on a link under 0.1 s per MB, in 15
+    shades (or 16 colors) under 1 s per MB, and at half resolution only beyond. Half
+    resolution frames in a fast swipe at 1.6 MB/s: 36 to 74 before, none now. The 15-shade
+    seam is not visible at 1 pixel per pixel. And a terminal that shows a frame half done
+    leaves a gap of a row between a band that moved and one that did not yet. Each frame now
+    places its pictures in the order the page moves, so the gap is covered by the band before.
+  - While it glides, only what shows and the pane after it are sent. Rough pages for page turns
+    went too, and held up frames behind them: in a fast swipe at 1.6 MB/s, 620 kB went out
+    instead of 387.
+  - Not done: placing bands with a row of overlap on screen (10% more data, and it does not
+    help a frame drawn half done), 120 frames a second (Herdr would carry twice the placements,
+    and most displays are 60 Hz), and rendering in a background thread (a band takes 2 to 4 ms).
+
 ## 4. Table of contents view
 
 Done on 2026-12-16.
