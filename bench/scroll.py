@@ -167,7 +167,13 @@ def swipe(path, rate, delay, cold=False):
         end = time.perf_counter() + seconds
         while (left := end - time.perf_counter()) > 0:
             if select.select([fd], [], [], min(0.001, left))[0]:
-                terminal.feed(os.read(fd, 1 << 16))
+                try:
+                    data = os.read(fd, 1 << 16)
+                except OSError:                       # Linux, once pdfview has quit; macOS reads nothing
+                    data = b""
+                if not data:
+                    return
+                terminal.feed(data)
             terminal.answer()
 
     run(3.0)                                          # it opens and sends pages ahead

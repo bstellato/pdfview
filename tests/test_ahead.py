@@ -701,6 +701,12 @@ def test_links_come_back_after_a_glide_for_both_pages(tmp_path):
         assert pane.v.url == uri
 
 
+def test_a_link_not_measured_gets_pictures_in_few_colors_while_it_glides(long):
+    pane = Pane(long, answers=False)                  # a terminal that never confirms: its link is never timed
+    pane.v.scrolling = True
+    assert pane.v.cost is None and pane.v.passing() == 1
+
+
 def test_a_slow_link_gets_rough_pictures_while_it_glides(long):
     pane = Pane(long)
     pane.v.trip, pane.v.cost, pane.v.flight, size = 0.02, 0.0, {}, 100_000          # 20 ms is the way there

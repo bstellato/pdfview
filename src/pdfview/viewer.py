@@ -239,7 +239,7 @@ class Viewer:
         self.answer_at = 0.0             # when one was last asked for or came in
         self.trip = math.inf             # seconds until an answer, with nothing to carry
         self.link_free = 0.0             # when the link will have carried what was sent, at self.cost
-        self.cost = 0.0                  # seconds that the link and the terminal take for an image byte
+        self.cost = None                 # seconds that the link and the terminal take for an image byte
         self.trace = Trace(os.environ.get("PDFVIEW_TRACE"))
         self.shown_title = None
 
@@ -402,7 +402,7 @@ class Viewer:
         now = self.clock()
         self.receipts += 1
         self.flight[self.receipts] = size, now, not self.flight
-        self.answer_at, self.link_free = now, max(self.link_free, now) + size * self.cost
+        self.answer_at, self.link_free = now, max(self.link_free, now) + size * (self.cost or 0.0)
         return term.receipt(self.receipts)
 
     def receipt(self, n):
@@ -412,7 +412,8 @@ class Viewer:
         if alone:                                     # nothing was ahead of it on the link
             self.trip = min(self.trip, took)
             if size > 5000:
-                self.cost = (self.cost + (took - self.trip) / size) / 2
+                cost = (took - self.trip) / size
+                self.cost = cost if self.cost is None else (self.cost + cost) / 2
                 self.trace.log("receipt", self.page, kB=size / 1000, ms=1000 * took, s_per_MB=1e6 * self.cost)
         self.answers, self.answer_at = True, self.clock()
         self.flight = {k: v for k, v in self.flight.items() if k > n}
@@ -561,6 +562,8 @@ class Viewer:
         to a sharp one, makes a line across the page. Pages flipped by do not stay."""
         if not self.scrolling:
             return 2
+        if self.cost is None:                         # not measured yet, or the terminal does not answer
+            return 1
         return 0 if self.cost < FAST else 1 if self.cost < SLOW else 2
 
     def choose(self, n, lay, band, draft):

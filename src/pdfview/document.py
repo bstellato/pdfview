@@ -138,10 +138,17 @@ def png_size(png):
 
 
 def gray_shades(image):
-    """A gray image in 15 even shades, and room for one more: half the bytes, and the same to the eye on text."""
-    shades = image.convert("L").point([round(v * 14 / 255) for v in range(256)])
-    out = Image.frombytes("P", shades.size, shades.tobytes())
-    out.putpalette([round(k * 255 / 14) for k in range(15) for _ in range(3)])
+    """A gray image in 15 even shades, and room for one more: half the bytes, and the same to the eye on text.
+
+    The paper, its most common gray, keeps its exact shade: next to a sharp picture, any other would show an edge."""
+    gray = image.convert("L")
+    counts = gray.histogram()
+    paper = counts.index(max(counts))
+    shades = [round(k * 255 / 14) for k in range(15)]
+    shades[round(paper * 14 / 255)] = paper
+    nearest = [min(range(15), key=lambda k: abs(shades[k] - v)) for v in range(256)]
+    out = Image.frombytes("P", gray.size, gray.point(nearest).tobytes())
+    out.putpalette([shade for shade in shades for _ in range(3)])
     return out
 
 
