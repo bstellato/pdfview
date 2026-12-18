@@ -159,8 +159,8 @@ def write_all(data):
 def ready(fds, timeout):
     """The fds that select() finds ready within timeout seconds.
 
-    macOS wakes a process that is not in front up to half the timeout late (timer coalescing): a frame due in
-    16.7 ms came after 23. A short wait goes in ever shorter steps, which keeps it within half a millisecond."""
+    macOS may wake a process up to half the timeout late (timer coalescing): a frame due in 16.7 ms came after
+    23. A short wait goes in ever shorter steps, which keeps it within half a millisecond."""
     end = time.monotonic() + timeout
     while True:
         left = end - time.monotonic()
