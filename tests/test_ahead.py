@@ -1,5 +1,6 @@
 """Sending pages ahead, checked against a model of the terminal's image memory."""
 import base64
+import dataclasses
 import io
 import itertools
 import os
@@ -13,7 +14,7 @@ from conftest import decode
 from PIL import Image, ImageChops, ImageStat
 from test_keys import DOWN, LEFT, RIGHT, UP, Fake
 
-from pdfview import term, viewer
+from pdfview import layout, term, viewer
 from pdfview.document import Document, tint
 
 
@@ -692,7 +693,7 @@ def test_a_band_on_its_way_shows_blank_paper_and_not_the_pane(long, monkeypatch)
     shown = pane.screen.paint(pane.size[0], v.layout().rows, v.cell, k, v.bg)
     for _, lay in v.in_view():
         left, right = (lay.col0 - 1) * cw * k, (lay.col0 - 1 + lay.box_cols) * cw * k
-        for row in range(1, v.layout().rows + 1):
+        for row in range(2, v.layout().rows + 1):              # the top row stays the pane's, see the next test
             if lay.top <= (row - 1) * ch and row * ch <= lay.top + lay.height:
                 strip = shown.crop((left, (row - 1) * ch * k, right, row * ch * k))
                 assert strip.getcolors(1) != [(strip.width * strip.height, v.bg)], f"row {row} shows the pane"
@@ -700,6 +701,14 @@ def test_a_band_on_its_way_shows_blank_paper_and_not_the_pane(long, monkeypatch)
     pane.scroll()
     pane.rest()
     assert not v.painted and not pane.screen.cells
+
+
+def test_blank_paper_stays_off_the_edge_of_the_pane(long):
+    pane = Pane(long)
+    v, (_, lay) = pane.v, pane.v.in_view()[0]
+    whole = dataclasses.replace(lay, col0=1, box_cols=lay.cols, row0=1, shift=0)      # a page as wide as the pane
+    pane.screen.write(v.paper_cells([(whole, layout.Slice(0, 1, 5, 0), (255, 255, 255))]))
+    assert pane.screen.cells and all(row > 1 and 1 < col < lay.cols for row, col in pane.screen.cells)
 
 
 def test_a_glide_does_not_wait_for_a_busy_link(long, monkeypatch):

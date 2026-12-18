@@ -726,12 +726,16 @@ class Viewer:
 
     def paper_cells(self, holes):
         """The bytes that give the cells under bands still on their way the color of the paper, and the others
-        back the pane's: Preview, too, shows blank paper where it has yet to draw. holes: (layout, slice, color)."""
+        back the pane's: Preview, too, shows blank paper where it has yet to draw. holes: (layout, slice, color).
+
+        Not the cells on the edge of the pane: Ghostty, and so Herdr, can stretch their color into the window's
+        border, and it would flash."""
         rows, ch = {}, self.cell[0]
         for lay, s, color in holes:
-            for row in range(s.row, s.row + s.rows):
-                if lay.top <= (row - 0.5) * ch < lay.top + lay.height:      # not the margin between two pages
-                    rows[row] = lay.col0, lay.box_cols, color
+            col, end = max(2, lay.col0), min(lay.cols - 1, lay.col0 + lay.box_cols - 1)
+            for row in range(max(2, s.row), s.row + s.rows):
+                if lay.top <= (row - 0.5) * ch < lay.top + lay.height and col <= end:   # not between two pages
+                    rows[row] = col, end - col + 1, color
         out = []
         for row in sorted(self.painted.keys() | rows.keys()):
             was, now = self.painted.get(row), rows.get(row)
