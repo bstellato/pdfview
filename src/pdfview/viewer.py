@@ -359,7 +359,8 @@ class Viewer:
             if self.ahead and self.answers:
                 shown = [(n, lay, lay.bands()[s.band]) for n, lay in self.in_view() for s in lay.slices()]
                 yield from (level(p, self.passing()) for p in [*shown, *near])     # better ones for what shows
-                yield from (level(p, 2) for p in self.ahead_of_view(AHEAD))
+                if not self.scrolling:                # rough pages to flip to; a glide would wait behind them
+                    yield from (level(p, 2) for p in self.ahead_of_view(AHEAD))
             return
         yield from (level(p, 0) for p in near)
         yield from (level(p, 0) for p in behind)

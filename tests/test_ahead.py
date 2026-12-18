@@ -2,8 +2,10 @@
 import base64
 import io
 import itertools
+import os
 import random
 import re
+import time
 
 import pdfgen
 import pytest
@@ -501,6 +503,17 @@ def test_trace(sample, monkeypatch, tmp_path):
     assert "kB=" in log.read_text() and "write_ms=" in log.read_text()
 
 
+def test_a_short_wait_ends_on_time_or_at_once_when_a_key_comes():
+    start = time.monotonic()
+    assert viewer.ready([], 0.03) == [] and time.monotonic() - start >= 0.03
+    read, write = os.pipe()
+    os.write(write, b"j")
+    start = time.monotonic()
+    assert viewer.ready([read], 0.5) == [read] and time.monotonic() - start < 0.1
+    os.close(read)
+    os.close(write)
+
+
 def test_write_all_finishes_short_writes(monkeypatch):
     got = []
     monkeypatch.setattr(viewer.os, "write", lambda fd, data: got.append(bytes(data[:3])) or len(got[-1]))
@@ -595,7 +608,7 @@ def test_pages_of_different_shapes_meet(tmp_path):
             pane.check()
 
 
-def test_a_glide_after_a_rest_sends_nothing_at_first(long):
+def test_a_glide_after_a_rest_sends_nothing_at_first(long, monkeypatch):
     pane = Pane(long, page=8)
     pane.press("w")
     pane.rest()
@@ -604,8 +617,21 @@ def test_a_glide_after_a_rest_sends_nothing_at_first(long):
     pane.scroll(*[DOWN] * 8)
     assert pane.screen.sent == sent                   # what comes next was there already
     pane.v.preload = idle
+    monkeypatch.setattr(viewer, "FAST", 1.0)          # on a fast link, what comes into view gets sharp
     pane.scroll(*[DOWN] * 60, check=False)
-    assert pane.screen.sent > sent                    # and while it glides, more comes
+    assert pane.screen.sent > sent                    # while it glides
+
+
+def test_a_glide_sends_only_what_it_shows_and_the_pane_after(long, monkeypatch):
+    monkeypatch.setattr(viewer, "FAST", 1.0)
+    pane = Pane(long, page=8)
+    pane.rest()
+    sent, upload = [], pane.v.upload
+    pane.v.upload = lambda view, png, keep: (sent.append((pane.v.page, view.page)), upload(view, png, keep))[1]
+    pane.scroll(*[DOWN] * 40, check=False)
+    assert sent and all(page - 1 <= sending <= page + 1 for page, sending in sent)
+    pane.rest()
+    assert max(sending for _, sending in sent) > pane.v.page + 3          # pages to flip to come at rest
 
 
 def test_one_picture_at_a_time_is_on_its_way_while_it_glides(long):
