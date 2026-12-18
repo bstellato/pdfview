@@ -181,3 +181,48 @@ def test_nearest_is_to_page_inside_the_box_and_its_edge_outside():
     assert v.nearest(110, 99, *A4)[0] == pytest.approx((600, 800))
     moved = lay(shift=200)                            # the page starts 10 rows down, below another one
     assert moved.nearest(45, 4, *A4) == (pytest.approx((150, 0)), pytest.approx(6))
+
+
+# --- glide ------------------------------------------------------------------
+def test_a_glide_from_rest_starts_fast_and_ends_at_rest_on_the_view():
+    glide = layout.Glide()
+    glide.step(10.0, 100)
+    lags = [glide.lag(10.0 + t / 100) for t in range(30)]
+    assert lags[0] == -100 and lags == sorted(lags) and glide.lag(10.0 + layout.GLIDE_MAX) == 0
+    assert glide.speed(10.0) == pytest.approx(layout.KICK * 100 / layout.GLIDE_MAX)
+    assert glide.speed(10.0 + layout.GLIDE_MAX) == 0 and glide.lag(99.0) == 0
+
+
+def test_a_step_keeps_the_speed_of_the_glide_and_never_goes_past_the_view():
+    glide, now = layout.Glide(), 0.0
+    for gap in (0.05, 0.05, 0.08, 0.03, 0.12, 0.06):
+        before = glide.speed(now)
+        glide.step(now, 60)
+        if before:
+            assert glide.speed(now) == pytest.approx(before) or glide.kick in (layout.KICK_MIN, 3.0)
+        assert all(glide.lag(now + t / 1000) <= 0 for t in range(400))
+        now += gap
+
+
+def test_a_glide_lasts_a_few_times_the_gap_between_steps():
+    glide = layout.Glide()
+    for k in range(10):
+        glide.step(k * 0.05, 60)
+    assert glide.length == pytest.approx(layout.GLIDE_RATIO * 0.05)
+    glide.step(5.0, 60)                               # a new swipe
+    assert glide.length == layout.GLIDE_MAX
+    for _ in range(7):
+        glide.step(5.0, 60)                           # the same read: one step, as fast at first
+    assert glide.length == layout.GLIDE_MAX and glide.kick == layout.KICK and glide.lag(5.0) == -480
+    glide.stop()
+    assert glide.lag(5.01) == 0
+
+
+def test_steps_in_one_read_glide_as_one_step():
+    one, many = layout.Glide(), layout.Glide()
+    for glide, steps in ((one, [180]), (many, [60, 60, 60])):
+        glide.step(1.0, 60)
+        for way in steps:
+            glide.step(1.08, way)                     # in the middle of a glide
+    assert many.speed(1.08) == pytest.approx(one.speed(1.08))
+    assert [many.lag(1.1), many.kick] == pytest.approx([one.lag(1.1), one.kick])

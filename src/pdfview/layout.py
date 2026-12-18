@@ -11,6 +11,10 @@ from dataclasses import dataclass
 ZOOM_MIN, ZOOM_MAX = 0.25, 8.0
 BAND_ROWS = 10
 BAND_WIDTH = 3             # at most this many times what the pane shows
+# A glide lasts this many times the usual time between two scroll steps, within these bounds in seconds.
+GLIDE_RATIO, GLIDE_MIN, GLIDE_MAX = 3.0, 0.1, 0.25
+KICK = 3.0                 # a glide from rest starts at this many times its mean speed, and slows down
+KICK_MIN = 0.5             # and one that follows another at least at half of it
 
 
 @dataclass(frozen=True)
@@ -155,6 +159,44 @@ class Layout:
         """Width and height of one screen cell, in page points."""
         return (self.view_w / self.full_w * page_w / self.box_cols,
                 self.view_h / self.full_h * page_h / self.box_rows)
+
+
+class Glide:
+    """How the screen follows a scroll: the lag, in pixels from the view to what the screen shows, over time.
+
+    Each scroll step starts a curve from the lag and speed of the moment to rest at the view. It lasts a few
+    times the usual time between two steps, so the next one comes before it slows down: a steady swipe moves
+    at a steady speed, and the screen stops soon after the last step. Firefox scrolls the same way."""
+
+    def __init__(self):
+        self.start, self.began, self.length, self.kick = 0.0, 0.0, GLIDE_MAX, 0.0
+        self.gap, self.last = None, -math.inf      # the usual time between two steps, and when the last came
+        self.speed_before = 0.0                    # the speed when the steps of the last read began
+
+    def lag(self, now):
+        """Where the curve is. Its shape: 1 - e(s) with e(s) = k s + (3 - 2k) s^2 + (k - 2) s^3, for k the kick."""
+        s, k = max(0.0, min(1.0, (now - self.began) / self.length)), self.kick
+        return self.start * (1 - s * (k + s * (3 - 2 * k + s * (k - 2))))
+
+    def speed(self, now):
+        """How fast the lag changes, in pixels per second."""
+        s, k = (now - self.began) / self.length, self.kick
+        return -self.start * (1 - s) * (k + (6 - 3 * k) * s) / self.length if 0 <= s < 1 else 0.0
+
+    def step(self, now, way):
+        """The view moved `way` pixels down. Steps in the same read of the terminal count as one."""
+        lag, gap = self.lag(now), now - self.last
+        if gap > 0.001:
+            self.speed_before = self.speed(now)
+            self.gap = None if gap > GLIDE_MAX else gap if self.gap is None else self.gap + 0.2 * (gap - self.gap)
+            self.length = GLIDE_MAX if self.gap is None else max(GLIDE_MIN, min(GLIDE_MAX, GLIDE_RATIO * self.gap))
+        self.last, self.began, self.start = now, now, lag - way
+        # Keep the speed of the moment. Between 0 and 3 the curve never goes past the view and back.
+        keep = -self.speed_before * self.length / self.start if self.start else 0.0
+        self.kick = max(KICK_MIN, min(3.0, keep)) if self.speed_before else KICK
+
+    def stop(self):
+        self.start = 0.0
 
 
 def page_rows(lines):

@@ -65,8 +65,7 @@ HELD_PIXELS = 60_000_000  # and their pixels: kitty and Ghostty drop images abov
 HELD_SECONDS = 120    # do not count on older ones: the app may have reconnected, and they are not sent again
 DOUBLE_SECONDS = 0.4  # two clicks closer together than this are a double-click
 FLIP_SECONDS = 0.3    # turns closer together than this are flipping, not reading
-GLIDE = 0.11          # the view follows a scroll in this many seconds, for 63% of the way
-FRAME = 1 / 60        # seconds between two pictures of a glide
+FRAME = 1 / 60        # seconds between two pictures of a glide: one for each refresh of most displays
 # How a picture is drawn: (quality relative to the normal one, few colors). Sharp, for scrolling, for flipping.
 LEVELS = ((1.0, False), (1.0, True), (0.5, True))
 AHEAD = 10            # pages sent ahead in the direction of reading: the next one sharp, up to
@@ -192,7 +191,8 @@ class Viewer:
         self.swipe = (None, 0.0)         # the last wheel event that counted: (sideways, time)
         self.pull = 0.0                  # pixels the view is past the edge of the page: < 0 above it
         self.lag = 0.0                   # pixels from there to what the screen shows, while it glides
-        self.framed = 0.0                # when it last showed something else
+        self.motion = layout.Glide()     # how that changes
+        self.framed = 0.0                # the beat of the last frame of a glide
         self.scrolling = False           # the last move was a scroll, not a jump or a page turn
         self.spare = False               # there is time for something else before the next frame
         self.hit = None                  # (page, index) of the match last gone to
@@ -510,12 +510,17 @@ class Viewer:
         return self.clock() - self.turned_at < FLIP_SECONDS
 
     def glide(self):
-        """Move what the screen shows closer to where the view is. Quick at first, then ever slower."""
+        """Move what the screen shows closer to where the view is, for a frame now."""
         now = self.clock()
-        self.lag *= math.exp(-min(now - self.framed, 3 * FRAME) / GLIDE)
+        self.lag = self.motion.lag(now)
         if abs(self.lag) < 0.5:
             self.lag = 0.0
-        self.framed, self.spare = now, True
+            self.motion.stop()
+        # Frames keep to a beat: timed from the frame before, each would come a little late, and a 60 Hz
+        # display would miss one every few frames. After a long stop the beat starts again.
+        beats = math.floor((now + 0.001 - self.framed) / FRAME)
+        self.framed = self.framed + beats * FRAME if beats < 3 else now
+        self.spare = True
 
     def passing(self):
         """The level of what is sent while things move."""
@@ -698,13 +703,16 @@ class Viewer:
     def still(self):
         """Nothing glides, and no other page shows: what follows is a jump."""
         self.pull = self.lag = 0.0
+        self.motion.stop()
         self.scrolling = False
 
     def slide(self, way):
         """The view went `way` pixels down: let the screen follow."""
         if not self.lag:
             self.framed = self.clock() - FRAME        # the first step is due now
-        self.lag = self.lag - way if self.ahead else 0.0
+        if self.ahead:
+            self.motion.step(self.clock(), way)
+            self.lag = self.motion.lag(self.clock())
         self.scrolling = True
         if way:
             self.heading = 1 if way > 0 else -1
@@ -892,6 +900,7 @@ class Viewer:
         self.contents = self.contents or toc.Contents(self.doc.outline())
         self.contents.open(self.section(), layout.page_rows(self.term_size()[1]))
         self.in_contents, self.lag = True, 0.0        # nothing glides behind it
+        self.motion.stop()
 
     def contents_key(self, k, mouse):
         """A key or a mouse event while the table of contents is on screen."""

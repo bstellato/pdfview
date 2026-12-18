@@ -512,11 +512,26 @@ def test_write_all_finishes_short_writes(monkeypatch):
 def test_a_scroll_glides_to_its_end_and_never_back(pane):
     pane.rest()
     tops = pane.scroll(*[DOWN] * 10)
-    assert tops == sorted(tops) and len(tops) > 40 and tops[-1] == pytest.approx(10 * 60)
+    assert tops == sorted(tops) and len(tops) > 10 and tops[-1] == pytest.approx(10 * 60)
     steps = [b - a for a, b in zip(tops, tops[1:], strict=False)]
     assert max(steps) < 60                            # no frame moves as far as one wheel event
     tops = pane.scroll(*[UP] * 10)
     assert tops == sorted(tops, reverse=True) and tops[-1] == pytest.approx(0)
+
+
+def test_a_steady_swipe_glides_at_a_steady_speed_and_stops_soon(long):
+    pane = Pane(long)
+    pane.rest()
+    frames = []
+    pane.v.draw = lambda draw=pane.v.draw: draw() or frames.append((pane.now, pane.where()))
+    pane.scroll(*[DOWN] * 20, gap=0.1, check=False)
+    speeds = [(y1 - y0) / (t1 - t0) for (t0, y0), (t1, y1) in zip(frames, frames[1:], strict=False)
+              if t1 > t0]
+    middle = speeds[len(speeds) // 4:len(speeds) // 2]
+    assert max(middle) < 1.25 * min(middle)           # it pulsed with every event: 2.4 times as fast, then slow
+    assert frames[-1][1] == pytest.approx(frames[0][1] + 20 * 60, abs=60)
+    end = next(t for t, y in frames if y == frames[-1][1])
+    assert end - frames[0][0] < 20 * 0.1 + 0.3         # the old glide crept on for most of a second
 
 
 @pytest.mark.parametrize("keys", ["", "w", "+", "-", "wd", "www+"])
