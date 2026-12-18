@@ -695,13 +695,13 @@ def test_unrenderable_page_shows_a_message(f, monkeypatch):
 
 
 def test_pixel_cap_limits_the_render_scale(f, monkeypatch):
-    monkeypatch.setattr(viewer, "MAX_PIXELS", 33_000)
+    monkeypatch.setattr(viewer, "MAX_PIXELS", 36_000)
     f.v.cache.clear()
     scales = []
     real = f.v.doc.render
     monkeypatch.setattr(f.v.doc, "render", lambda n, scale, *a: scales.append(scale) or real(n, scale, *a))
     pictures(f)
-    assert scales[0] == pytest.approx((0.5, 0.5))     # a band of 600x220: 33k pixels is half scale
+    assert scales[0] == pytest.approx((0.5, 0.5))     # a band of 600x240: 36k pixels is half scale
 
 
 def test_quality_from_the_environment(monkeypatch):

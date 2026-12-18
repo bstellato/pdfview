@@ -239,7 +239,8 @@ the escape sequences it writes. `tests/pdfgen.py` writes the test PDFs by hand,
 so every link, rotation, and outline entry is known. CI fails under 90% coverage.
 
 `bench/bench.py` measures render time and image size. `PDFVIEW_TRACE=file` logs
-every image a session sends.
+every image a session sends and every frame of a glide. `bench/scroll.py` reads such
+a log and says how smooth scrolling was; with `--swipe` it makes its own.
 
 [demo/](https://github.com/bstellato/pdfview/blob/main/demo/README.md) has the script that makes the GIF at the top, and how to publish a new one.
 

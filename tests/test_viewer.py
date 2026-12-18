@@ -132,13 +132,15 @@ def click(col, row):
     return f"\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m"
 
 
-PLACED = rb"\x1b_Ga=p,i=(\d+),p=1,x=0,y=\d+,w=\d+,h=\d+,c=%d,r=%d,C=1,q=1\x1b\\"
+PLACED = rb"\x1b_Ga=p,i=(\d+),p=1,x=0,y=\d+,w=\d+,h=\d+,c=%d,r=(\d+),C=1,q=1\x1b\\"
+BANDS = [b"11", b"11", b"11", b"10"]      # ten rows each, and the first three cover a row of the next one too
 
 
 def test_starts_and_draws_bands(view):
     view.expect_output(b"\x1b_Ga=t,f=100,i=", term.SYNC_END)
     first = view.buf[:view.buf.index(term.SYNC_END)]             # pages sent ahead may follow at any moment
-    assert re.findall(PLACED % (60, 10), first) == [b"1", b"2", b"3", b"4"] and first.count(b"\x1b_Ga=t,") == 4
+    assert re.findall(PLACED % 60, first) == list(zip([b"1", b"2", b"3", b"4"], BANDS, strict=True))
+    assert first.count(b"\x1b_Ga=t,") == 4
 
 
 def test_page_turns(view):
@@ -325,7 +327,7 @@ def test_next_page_is_sent_ahead_and_then_only_placed(view):
     view.settle()
     view.send("n").expect(" 2:5 ").expect_output(term.SYNC_END)
     turn = view.buf[view.mark:view.buf.index(term.SYNC_END, view.mark)]
-    assert re.findall(PLACED % (60, 10), turn) == [b"5", b"6", b"7", b"8"]
+    assert re.findall(PLACED % 60, turn) == list(zip([b"5", b"6", b"7", b"8"], BANDS, strict=True))
     assert b"\x1b_Ga=t" not in turn and b"\x1b[2J" not in turn and len(turn) < 1500
 
 

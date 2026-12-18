@@ -354,7 +354,7 @@ def test_png_encode_round_trips():
         assert back.size == (37, 11) and back.tobytes() == image.convert("RGB").tobytes()
 
 
-@pytest.mark.parametrize("colors", [None, ((23, 25, 29), (230, 230, 230))])
+@pytest.mark.parametrize("colors", [None, ((23, 25, 29), (230, 230, 230)), ((30, 30, 30), (230, 230, 230))])
 def test_rough_pages_are_small_and_keep_the_paper_color(colors):
     path = pathlib.Path(__file__).parent / "data" / "encrypted.pdf"
     doc = Document(str(path), password="secret")

@@ -137,6 +137,21 @@ def png_size(png):
     return struct.unpack(">II", png[16:24])
 
 
+def gray_shades(image):
+    """A gray image in 15 even shades, and room for one more: half the bytes, and the same to the eye on text.
+
+    The paper, its most common gray, keeps its exact shade: next to a sharp picture, any other would show an edge."""
+    gray = image.convert("L")
+    counts = gray.histogram()
+    paper = counts.index(max(counts))
+    shades = [round(k * 255 / 14) for k in range(15)]
+    shades[round(paper * 14 / 255)] = paper
+    nearest = [min(range(15), key=lambda k: abs(shades[k] - v)) for v in range(256)]
+    out = Image.frombytes("P", gray.size, gray.point(nearest).tobytes())
+    out.putpalette([shade for shade in shades for _ in range(3)])
+    return out
+
+
 def few_colors(image):
     """An image in 15 colors, and room for one more: a third of the bytes, for a page that is only passing by."""
     # This method keeps the paper's exact color; the faster octree shifts it, and the page would flicker.
@@ -466,7 +481,10 @@ class Document:
         for rects in (sum(found, []), current, [mark] if mark else []):
             self._highlight([to_px(r) for r in rects], image, dark=bool(colors))
         # A page without color goes out as grayscale: the same picture in about half the bytes.
-        image = few_colors(image) if rough else image.convert("L") if is_gray(image) else image
+        if is_gray(image):
+            image = gray_shades(image) if rough else image.convert("L")
+        elif rough:
+            image = few_colors(image)
         if margin:
             image = with_margin(image, *margin)
         if not rough:
