@@ -34,7 +34,7 @@ Environment:
   PDFVIEW_QUALITY      image pixels per display pixel (default 1, or 2 on a low-density display)
   PDFVIEW_AHEAD=0      do not send pages ahead of time
   PDFVIEW_EDITOR=cmd   what a double-click runs, with %l for the line and %f for the file
-  PDFVIEW_TRACE=file   log time and bytes of every image sent
+  PDFVIEW_TRACE=file   log every image sent and every frame of a glide, for bench/scroll.py
 """
 import contextlib
 import itertools
@@ -102,7 +102,7 @@ class Trace:
 
     def log(self, what, page, **values):
         if self.file:
-            self.file.write(f"{time.time():.3f} {what:7} page={page} "
+            self.file.write(f"{time.time():.4f} {what:7} page={page} "
                             + " ".join(f"{k}={v:.1f}" for k, v in values.items()) + "\n")
 
 
@@ -156,6 +156,20 @@ def write_all(data):
         view = view[os.write(1, view):]
 
 
+def ready(fds, timeout):
+    """The fds that select() finds ready within timeout seconds.
+
+    macOS wakes a process that is not in front up to half the timeout late (timer coalescing): a frame due in
+    16.7 ms came after 23. A short wait goes in ever shorter steps, which keeps it within half a millisecond."""
+    end = time.monotonic() + timeout
+    while True:
+        left = end - time.monotonic()
+        step = left if left < 0.001 or timeout > 0.1 else 0.6 * left
+        found = select.select(fds, [], [], max(0.0, step))[0]
+        if found or step == left or left <= 0:
+            return found
+
+
 def keys_mode():
     """cbreak, plus Ctrl-o and Ctrl-s/q delivered as keys (macOS binds Ctrl-o to discard)."""
     tty.setcbreak(0)
@@ -195,6 +209,7 @@ class Viewer:
         self.pull = 0.0                  # pixels the view is past the edge of the page: < 0 above it
         self.lag = 0.0                   # pixels from there to what the screen shows, while it glides
         self.motion = layout.Glide()     # how that changes
+        self.travel = 0.0                # pixels scrolled in all: where the screen is, for PDFVIEW_TRACE
         self.framed = 0.0                # the beat of the last frame of a glide
         self.scrolling = False           # the last move was a scroll, not a jump or a page turn
         self.spare = False               # there is time for something else before the next frame
@@ -393,6 +408,7 @@ class Viewer:
             self.trip = min(self.trip, took)
             if self.flight[n] > 5000:
                 self.cost = (self.cost + (took - self.trip) / self.flight[n]) / 2
+                self.trace.log("receipt", self.page, kB=self.flight[n] / 1000, ms=1000 * took, s_per_MB=1e6 * self.cost)
         self.answers, self.answer_at = True, self.clock()
         self.flight = {k: size for k, size in self.flight.items() if k > n}
 
@@ -576,7 +592,7 @@ class Viewer:
         draft = gliding or self.moving() and (self.quick or self.scrolling or any(
             self.best([self.view(n, lay, band, k) for k in (1, 2)]) for n, lay, band, _ in slices))
         self.trace.lap()
-        places, pngs, waiting, sharp, tints = {}, {}, False, True, {}
+        places, pngs, waiting, levels, tints = {}, {}, False, [], {}
         for n, lay, band, s in slices:
             view, best = self.choose(n, lay, band, draft)
             if not self.fresh(view):
@@ -591,7 +607,7 @@ class Viewer:
                     self.msg = "could not render this page"
                     continue
                 pngs[view] = png
-            sharp &= view == best
+            levels.append(0 if view == best else 1 if view.scale == best.scale else 2)      # see LEVELS
             places[view] = lay, s
             over = self.selected(n, lay, band)
             if over:
@@ -603,7 +619,7 @@ class Viewer:
         if waiting and not gliding:
             self.draw_status()
             return
-        self.lays, self.drafted = lays, gliding or not sharp       # after a glide, the links are still to come
+        self.lays, self.drafted = lays, gliding or any(levels)     # after a glide, the links are still to come
         out = []
         if new_screen:
             out += [term.DELETE_IMAGES, term.CLEAR]
@@ -635,7 +651,8 @@ class Viewer:
             self.forget_hidden()
         self.active_at = self.clock()
         self.trace.log("glide" if gliding else "draft" if self.drafted else "send" if pngs else "place", self.page,
-                       render_ms=render_ms, kB=sum(len(o) for o in out) / 1000, write_ms=self.trace.lap())
+                       render_ms=render_ms, kB=sum(len(o) for o in out) / 1000, write_ms=self.trace.lap(),
+                       y=self.travel + self.lag, few=levels.count(1), half=levels.count(2))
 
     @staticmethod
     def part(shape, lay, s):
@@ -721,6 +738,8 @@ class Viewer:
         """The view went `way` pixels down: let the screen follow."""
         if not self.lag:
             self.framed = self.clock() - FRAME        # the first step is due now
+        self.travel += way
+        self.trace.log("step", self.page, way=way)
         if self.ahead:
             self.motion.step(self.clock(), way)
             self.lag = self.motion.lag(self.clock())
@@ -1209,11 +1228,11 @@ class Viewer:
         """None on timeout, else (keys, events)."""
         if self.inp.pending:
             timeout = min(timeout, 0.05)              # a held Escape: do not keep the user waiting
-        ready = select.select([0, self.mailbox] if self.mailbox else [0], [], [], timeout)[0]
-        if not ready:
+        found = ready([0, self.mailbox] if self.mailbox else [0], timeout)
+        if not found:
             return (self.inp.flush(), []) if self.inp.pending else None
-        keys, events = self.inp.feed(os.read(0, 4096).decode(errors="ignore")) if 0 in ready else ([], [])
-        place = self.mailbox.receive() if self.mailbox in ready else None
+        keys, events = self.inp.feed(os.read(0, 4096).decode(errors="ignore")) if 0 in found else ([], [])
+        place = self.mailbox.receive() if self.mailbox in found else None
         return keys, [*events, ("place", place)] if place else events
 
     def run(self):
