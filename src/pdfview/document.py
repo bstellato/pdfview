@@ -226,6 +226,14 @@ class Document:
         self.pdf, self.pages, self.mtime = pdf, len(pdf), mtime
         self._pages, self._text = {}, {}               # open in PDFium, the one used last at the end
         self._sizes, self._links, self._lines, self._outline = {}, {}, {}, None
+        self._papers = {}                              # colors -> {page: the color of its paper}
+
+    def paper(self, n, colors=None):
+        """The color of page n's paper, from a picture drawn of it or of the nearest page drawn so far."""
+        known = self._papers.get(colors)
+        if not known:
+            return colors[0] if colors else (255, 255, 255)
+        return known[min(known, key=lambda k: abs(k - n))]
 
     def close(self):
         if self.pdf is not None:
@@ -480,6 +488,10 @@ class Document:
         # In turn, because color on color is darker: the current match, and a match in the marked line.
         for rects in (sum(found, []), current, [mark] if mark else []):
             self._highlight([to_px(r) for r in rects], image, dark=bool(colors))
+        known = self._papers.setdefault(colors, {})
+        if n not in known:                            # the most common value of each channel: the paper, mostly
+            counts = image.histogram()
+            known[n] = tuple(max(range(256), key=counts[256 * c:256 * c + 256].__getitem__) for c in range(3))
         # A page without color goes out as grayscale: the same picture in about half the bytes.
         if is_gray(image):
             image = gray_shades(image) if rough else image.convert("L")

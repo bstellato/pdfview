@@ -229,6 +229,7 @@ class Viewer:
         self.screen = None               # pane and cell size of the last draw; None: redraw from scratch
         self.drafted = False             # the page on screen is a rough version
         self.linked = []                 # cells that carry a web link: (row, col, length, uri)
+        self.painted = {}                # paper-colored cells, under bands on their way: row -> (col, cols, color)
         self.late = False                # the page on screen is an earlier one: the link is busy
         self.heading = 1                 # direction of reading: 1 or -1
         self.quick = False               # the last two turns came close together
@@ -602,16 +603,16 @@ class Viewer:
         screen = (self.term_size(), self.cell)
         new_screen = not self.ahead or screen != self.screen
         if new_screen:                                # it is cleared below, and that drops the held images too
-            self.held, self.shown, self.linked = {}, {}, []
+            self.held, self.shown, self.linked, self.painted = {}, {}, [], {}
         draft = gliding or self.moving() and (self.quick or self.scrolling or any(
             self.best([self.view(n, lay, band, k) for k in (1, 2)]) for n, lay, band, _ in slices))
         self.trace.lap()
-        places, pngs, waiting, levels, tints = {}, {}, 0, [], {}
+        places, pngs, holes, levels, tints = {}, {}, [], [], {}
         for n, lay, band, s in slices:
             view, best = self.choose(n, lay, band, draft)
             if not self.fresh(view):
                 if draft and not new_screen and (self.busy() or gliding and pngs):
-                    waiting += 1
+                    holes.append((lay, s, self.doc.paper(n, view.colors)))
                     continue
                 if not draft and pngs and not new_screen:      # sharpen one after another: a key press may come
                     view = self.best([self.view(n, lay, band, k) for k in (1, 2)]) or view
@@ -629,8 +630,8 @@ class Viewer:
         places.update(tints)
         pngs.update({over: self.render(over) for over in tints if not self.fresh(over)})
         render_ms = self.trace.lap()
-        self.late = bool(waiting)
-        if waiting and not gliding:
+        self.late = bool(holes)
+        if holes and not gliding:
             self.draw_status()
             return
         self.lays, self.drafted = lays, gliding or any(levels)     # after a glide, the links are still to come
@@ -641,6 +642,7 @@ class Viewer:
         elif self.rows is not None:
             out += [term.move(row, 1) + term.CLEAR_LINE for row in range(1, lays[0][1].rows + 1)]
         self.rows = None
+        out.append(self.paper_cells(holes))
         out.append(self.link_cells([] if self.drafted or not places else self.web_links()))
         if pngs and self.ahead:
             if not self.make_room(pngs.values(), {*self.shown, *places}):
@@ -668,7 +670,7 @@ class Viewer:
         self.active_at = self.clock()
         self.trace.log("glide" if gliding else "draft" if self.drafted else "send" if pngs else "place", self.page,
                        render_ms=render_ms, kB=sum(len(o) for o in out) / 1000, write_ms=self.trace.lap(),
-                       y=self.travel + self.lag, few=levels.count(1), half=levels.count(2), holes=waiting,
+                       y=self.travel + self.lag, few=levels.count(1), half=levels.count(2), holes=len(holes),
                        new=len(pngs))
 
     @staticmethod
@@ -688,7 +690,7 @@ class Viewer:
         out = [term.SYNC_BEGIN]
         if self.rows is None:
             out.append(self.show({}) if self.ahead else term.DELETE_IMAGES)
-            self.linked, self.drafted, self.late = [], False, False
+            self.linked, self.painted, self.drafted, self.late = [], {}, False, False
         rows = self.contents.lines(cols, height, self.section(), statusline.is_dark(self.bg))
         before = self.rows if self.rows and self.rows[0] == (cols, height) else [None] * (height + 1)
         out += [term.move(n, 1) + row.encode() + term.CLEAR_LINE
@@ -721,6 +723,23 @@ class Viewer:
                 else:
                     runs.append([row, col, 1, uri])
         return runs
+
+    def paper_cells(self, holes):
+        """The bytes that give the cells under bands still on their way the color of the paper, and the others
+        back the pane's: Preview, too, shows blank paper where it has yet to draw. holes: (layout, slice, color)."""
+        rows, ch = {}, self.cell[0]
+        for lay, s, color in holes:
+            for row in range(s.row, s.row + s.rows):
+                if lay.top <= (row - 0.5) * ch < lay.top + lay.height:      # not the margin between two pages
+                    rows[row] = lay.col0, lay.box_cols, color
+        out = []
+        for row in sorted(self.painted.keys() | rows.keys()):
+            was, now = self.painted.get(row), rows.get(row)
+            if was != now:
+                out += [term.move(row, was[0]) + term.fill(was[1])] if was else []
+                out += [term.move(row, now[0]) + term.fill(now[1], now[2])] if now else []
+        self.painted = rows
+        return b"".join(out)
 
     def link_cells(self, runs):
         """The bytes that make the blank cells under the page carry these links, for Cmd-click.

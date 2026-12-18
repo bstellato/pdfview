@@ -423,3 +423,15 @@ def test_margins_have_the_color_of_the_pane(sample, rough, colors):
     assert image.size == (600, 830) and image.crop((0, 20, 600, 820)).tobytes() == plain.tobytes()
     for y in (0, 19, 820, 829):
         assert image.getpixel((5, y)) == (pane if rough or colors else (25, 25, 25))      # gray goes with a gray page
+
+
+def test_the_paper_is_learned_from_the_pages_drawn(tmp_path):
+    import pdfgen
+    path = tmp_path / "papers.pdf"
+    path.write_bytes(pdfgen.build([{"text": [(50, 100, 12, "white")]}, {"boxes": [(0, 0, 600, 800)]}, {}, {}]))
+    doc, dark = Document(str(path)), ((23, 25, 29), (230, 230, 230))
+    assert doc.paper(3) == (255, 255, 255) and doc.paper(3, dark) == dark[0]      # nothing drawn yet
+    for n in (1, 2):
+        doc.render(n, 0.5, (0, 0, 600, 800), rough=True)
+    assert doc.paper(1) == (255, 255, 255) and doc.paper(2) == doc.paper(4) == (0, 0, 0)
+    assert doc.paper(2, dark) == dark[0]              # drawn in other colors: not known yet

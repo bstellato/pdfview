@@ -23,6 +23,7 @@ class Screen:
     def __init__(self):
         self.images, self.shown, self.loading = {}, {}, None      # id -> PNG, id -> (row, column, what was asked)
         self.cursor = (1, 1)
+        self.cells, self.pen = {}, None               # (row, column) -> its color where not the pane's; the next one
         self.sent = 0                                 # bytes of image data so far
         self.replies = []                             # events the viewer has yet to hear about
         self.lossy = False
@@ -32,12 +33,21 @@ class Screen:
         self.images, self.shown, self.lossy = {}, {}, True
 
     def write(self, data):
-        for m in re.finditer(rb"\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\|\x1b\[2J|\x1b\[(\d+);(\d+)H", data):
+        for m in re.finditer(rb"\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\|\x1b\[2J|\x1b\[(\d+);(\d+)H"
+                             rb"|\x1b\[48;2;(\d+);(\d+);(\d+)m|\x1b\[m|\x1b\[(\d+)X", data):
             if m.group(0) == b"\x1b[2J":
-                self.images, self.shown = {}, {}
+                self.images, self.shown, self.cells = {}, {}, {}
                 continue
             if m.group(3):
                 self.cursor = int(m.group(3)), int(m.group(4))
+                continue
+            if m.group(0) == b"\x1b[m" or m.group(5):
+                self.pen = m.group(5) and tuple(int(m.group(k)) for k in (5, 6, 7))
+                continue
+            if m.group(8):
+                row, col = self.cursor
+                for cell in ((row, c) for c in range(col, col + int(m.group(8)))):
+                    self.cells.pop(cell) if self.pen is None else self.cells.__setitem__(cell, self.pen)
                 continue
             control = dict(kv.split(b"=") for kv in m.group(1).split(b","))
             if b"a" not in control or control[b"a"] in b"tT":
@@ -71,6 +81,8 @@ class Screen:
     def paint(self, cols, rows, cell, k, background, short=0):
         """What the pane shows, with k pixels for every display pixel; each picture `short` pixels short."""
         out = Image.new("RGB", (cols * cell[1] * k, rows * cell[0] * k), background)
+        for (row, col), color in self.cells.items():
+            out.paste(color, ((col - 1) * cell[1] * k, (row - 1) * cell[0] * k, col * cell[1] * k, row * cell[0] * k))
         for image_id, (row, col, c) in sorted(self.shown.items(), key=lambda item: item[1][2].get("z", 0)):
             image = Image.open(io.BytesIO(self.images[image_id])).convert("RGBA")
             assert c["x"] + c["w"] <= image.width and c["y"] + c["h"] <= image.height, "a part outside the image"
@@ -666,6 +678,28 @@ def test_a_glide_waits_for_the_link_but_not_for_answers(long, cost):
             most = max(most, len(pane.v.flight))
             assert sum(size for size, _, _ in pane.v.flight.values()) <= viewer.WINDOW + 100_000
     assert most == 1 if cost == 1.0 else most > 1
+
+
+def test_a_band_on_its_way_shows_blank_paper_and_not_the_pane(long, monkeypatch):
+    monkeypatch.setattr(viewer, "WINDOW", 500)
+    pane = Pane(long)
+    pane.v.flight, pane.v.answer_at = {99: (10_000, pane.now, True)}, pane.now
+    pane.v.handle([DOWN] * 8)
+    pane.now += 1 / 60
+    pane.v.draw()
+    v, k, (ch, cw) = pane.v, round(viewer.quality(pane.v.cell)), pane.v.cell
+    assert v.late and v.painted
+    shown = pane.screen.paint(pane.size[0], v.layout().rows, v.cell, k, v.bg)
+    for _, lay in v.in_view():
+        left, right = (lay.col0 - 1) * cw * k, (lay.col0 - 1 + lay.box_cols) * cw * k
+        for row in range(1, v.layout().rows + 1):
+            if lay.top <= (row - 1) * ch and row * ch <= lay.top + lay.height:
+                strip = shown.crop((left, (row - 1) * ch * k, right, row * ch * k))
+                assert strip.getcolors(1) != [(strip.width * strip.height, v.bg)], f"row {row} shows the pane"
+    pane.v.receipt(99)                                # the band comes, and its cells go back to the pane's color
+    pane.scroll()
+    pane.rest()
+    assert not v.painted and not pane.screen.cells
 
 
 def test_a_glide_does_not_wait_for_a_busy_link(long, monkeypatch):

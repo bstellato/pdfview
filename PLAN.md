@@ -218,6 +218,13 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
     Sending all ten pages ahead in 15 colors, instead of three and the rest at half
     resolution, keeps those late frames rarer: the half-resolution bands had to be rendered
     again mid-swipe.
+  - Faster than the link. In Herdr, swipes that peak at 25,000 to 47,000 px/s uncover a band
+    every frame or two, and a band of a page with figures is 60 to 70 kB in 15 colors: the link
+    carries one in 40 ms. Until the next receipt says the link is slow, and half resolution
+    follows, up to five bands wait. Their cells now take the color of the paper, learned from
+    the pictures drawn so far, so they show blank paper instead of the pane's black. Not done:
+    picking half resolution from the speed of the glide and the size of its bands, before a
+    receipt says so.
   - Not done: 120 frames a second (Herdr would carry twice the placements, and most displays
     are 60 Hz), and rendering in a background thread (a band takes 2 to 4 ms on a paper; it
     would help on slides full of pictures).
