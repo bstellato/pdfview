@@ -187,9 +187,33 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
   - While it glides, only what shows and the pane after it are sent. Rough pages for page turns
     went too, and held up frames behind them: in a fast swipe at 1.6 MB/s, 620 kB went out
     instead of 387.
-  - Not done: placing bands with a row of overlap on screen (10% more data, and it does not
-    help a frame drawn half done), 120 frames a second (Herdr would carry twice the placements,
-    and most displays are 60 Hz), and rendering in a background thread (a band takes 2 to 4 ms).
+  - Thin lines still flashed in Herdr, so bands now overlap by a row on screen: each has the
+    first two rows of the next one (9% more data), and its picture covers the first row of the
+    next band. Where two pictures meet, one is always under the other, and an edge drawn a
+    fraction of a pixel short shows no background. A selection's tint keeps to its own rows.
+  - Empty bands flashed where the page came in, at the bottom or the top, more often in fast
+    swipes. `bench/scroll.py --delay 30 --cold` shows them: answers that take 30 ms, and a swipe
+    right after the pane regains focus, when nothing sent ahead counts. A glide sent one picture
+    and waited for its answer before the next, about 20 a second, and a fast flick outran that.
+    It now keeps up to a frame of the link busy whatever the answers do, and asks first for
+    what is missing on screen, then for what comes next. The link's speed was also timed from
+    the last answer instead of from the send, and read 3.2 s per MB on a link of 0.6: pictures
+    went out at half resolution again. Each is now timed from its own send.
+
+    Frames per swipe, at 1.6 MB/s with answers 30 ms late, in the bench's six swipes:
+
+    | | Before | After |
+    |---|---|---|
+    | With a half-resolution band | 318 | 0 |
+    | Same, right after focus | 455 | 0 |
+    | With an empty band, fast flicks right after focus | 85 | 3 to 22 |
+    | Worst 5% of the time between frames, at the terminal | 17 ms | 17 ms, 26 to 34 up |
+
+    A flick of 12,000 px/s right after focus still outruns a 1.6 MB/s link: it needs about
+    37 bands a second in 15 colors. A frame also waits for each picture sent before it, 12 to
+    25 ms on that link, so frames come less evenly while pictures go out.
+  - Not done: 120 frames a second (Herdr would carry twice the placements, and most displays
+    are 60 Hz), and rendering in a background thread (a band takes 2 to 4 ms).
 
 ## 4. Table of contents view
 

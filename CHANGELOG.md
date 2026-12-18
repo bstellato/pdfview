@@ -6,7 +6,8 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 ## Unreleased
 
 - Smoother scrolling: a glide keeps a steady speed, stops within a quarter of a second of the last wheel step, and moves on every refresh of a 60 Hz display.
-- No more thin lines across the page while it scrolls. Pictures are no longer at half resolution while they glide, and a terminal that shows a frame half done shows no gap.
+- No more thin lines across the page while it scrolls. Pictures are no longer at half resolution while they glide, and the pictures of a page overlap by a row, so no gap shows where they meet.
+- No more black bands where the page comes in during a fast swipe, on a terminal far away or right after the pane regains focus.
 - `bench/scroll.py` says how smooth scrolling is, from a `PDFVIEW_TRACE` log or a swipe it makes itself.
 
 ## 0.5.0 (2026-12-17)
