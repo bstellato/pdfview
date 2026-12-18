@@ -656,14 +656,16 @@ def test_links_come_back_after_a_glide_for_both_pages(tmp_path):
 
 def test_a_slow_link_gets_rough_pictures_while_it_glides(long):
     pane = Pane(long)
-    pane.v.trip, pane.v.cost, pane.v.flight, size = 0.02, 0.0, {}, 100_000
-    for seconds, level in ((0.03, 1), (0.22, 2), (0.22, 2), (0.02, 2), (0.02, 1)):     # 20 ms is the way there
+    pane.v.trip, pane.v.cost, pane.v.flight, size = 0.02, 0.0, {}, 100_000          # 20 ms is the way there
+    for seconds, level in ((0.03, 0), (0.22, 2), (0.22, 2), (0.02, 1), (0.02, 1), (0.02, 1), (0.02, 0)):
         pane.v.flight = {7: size}
         pane.v.answer_at = pane.now
         pane.now += seconds
         pane.v.receipt(7)
         pane.v.scrolling = True
         assert pane.v.passing() == level, (seconds, pane.v.cost)
+    pane.v.scrolling = False
+    assert pane.v.passing() == 2                      # pages flipped by do not stay
     cost = pane.v.cost
     pane.v.flight = {8: size, 9: size}                # two at once say nothing about the link
     pane.now += 5

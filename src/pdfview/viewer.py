@@ -66,13 +66,16 @@ HELD_SECONDS = 120    # do not count on older ones: the app may have reconnected
 DOUBLE_SECONDS = 0.4  # two clicks closer together than this are a double-click
 FLIP_SECONDS = 0.3    # turns closer together than this are flipping, not reading
 FRAME = 1 / 60        # seconds between two pictures of a glide: one for each refresh of most displays
-# How a picture is drawn: (quality relative to the normal one, few colors). Sharp, for scrolling, for flipping.
+# How a picture is drawn: (quality relative to the normal one, few colors). Sharp; in 15 shades or colors, which
+# on text looks the same and takes half the bytes; and rough, for flipping, at half the resolution.
 LEVELS = ((1.0, False), (1.0, True), (0.5, True))
 AHEAD = 10            # pages sent ahead in the direction of reading: the next one sharp, up to
 CLEAR = 3             # this one in few colors, and then rough ones
 WINDOW = 100_000      # image bytes on their way before more has to wait: a key press queues up behind them
 ANSWER_SECONDS = 3.0  # no receipt for this long: the terminal does not answer
-SLOW = 0.5e-6         # seconds per image byte from which a picture sent during a glide would make it stutter
+# Seconds per image byte on the way to the terminal, from which a picture sent during a glide makes it stop for
+# a moment (it waits behind the picture): then it is in few colors, and on a very slow link rough. Herdr: 0.6e-6.
+FAST, SLOW = 0.1e-6, 1e-6
 QUIT_COMMANDS = ("q", "q!", "qa", "wq", "x")
 _DARK = statusline.PALETTES["dark"]
 GRAPHITE = (statusline.rgb(_DARK["base00"]), statusline.rgb(_DARK["base05"]))
@@ -339,7 +342,8 @@ class Viewer:
         behind = itertools.islice(self.beyond(-self.heading), math.ceil(self.layout().rows / layout.BAND_ROWS))
         if self.moving() or self.lag:                 # a sharp page now would hold up the next turn
             if self.ahead and self.answers:
-                yield from (level(p, self.passing()) for p in near)
+                shown = [(n, lay, lay.bands()[s.band]) for n, lay in self.in_view() for s in lay.slices()]
+                yield from (level(p, self.passing()) for p in [*shown, *near])     # better ones for what shows
                 yield from (level(p, 2) for p in self.ahead_of_view(AHEAD))
             return
         yield from (level(p, 0) for p in near)
@@ -526,8 +530,11 @@ class Viewer:
         self.spare = True
 
     def passing(self):
-        """The level of what is sent while things move."""
-        return 1 if self.scrolling and self.cost < SLOW else 2
+        """The level of what is sent while things move. A glide shows each picture for a while: a rough one, next
+        to a sharp one, makes a line across the page. Pages flipped by do not stay."""
+        if not self.scrolling:
+            return 2
+        return 0 if self.cost < FAST else 1 if self.cost < SLOW else 2
 
     def choose(self, n, lay, band, draft):
         """The view to show for a band now: a rough one while things move, or the best that is there."""
@@ -557,7 +564,7 @@ class Viewer:
             self.glide()
         self.layout()
         lays = self.in_view()
-        rising = bool(self.lays) and (lays[0][0], -lays[0][1].top) > (self.lays[0][0], -self.lays[0][1].top)
+        rising = gliding and bool(self.lays) and (lays[0][0], -lays[0][1].top) > (self.lays[0][0], -self.lays[0][1].top)
         if self.dragged:                              # what is under the mouse may have scrolled away
             self.lays = lays
             self.drag(self.dragged)
