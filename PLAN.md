@@ -141,7 +141,15 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
 - Dropped: rendering in a background worker. At 13 ms per page it would not show.
 - [ ] **Report upstream.** What is left for Herdr: the pane's pixel size is 0x0,
   images over about 3 MB are dropped, and attached clients get no image replay
-  (check this one in the app first). None of it blocks us now.
+  (check this one in the app first). None of it blocks us now. Workarounds to drop once Herdr
+  is fixed:
+  - Images over about 3 MB are dropped: `MAX_PNG` and `HELD_BYTES` in `viewer.py`.
+  - The oldest hidden images are dropped once it holds 128 MiB: `HELD_PIXELS`.
+  - An edge drawn a fraction of a pixel short, or a frame shown half done: bands overlap by a
+    row (`layout.py`, 9% more data on every terminal), and `show()` places pictures in the
+    order the page moves.
+  - The color of the cells on the edge stretched into the pane's border: `paper_cells()`
+    keeps off them.
 
 - [x] **Smooth scrolling** (2026-12-16). Scrolling sends no images, only which part of them
   to show where, 60 times a second.
@@ -195,19 +203,27 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
     swipes. `bench/scroll.py --delay 30 --cold` shows them: answers that take 30 ms, and a swipe
     right after the pane regains focus, when nothing sent ahead counts. A glide sent one picture
     and waited for its answer before the next, about 20 a second, and a fast flick outran that.
-    It now keeps up to a frame of the link busy whatever the answers do, and asks first for
-    what is missing on screen, then for what comes next. The link's speed was also timed from
+    It now keeps up to a frame of the link busy whatever the answers do, and sends what comes
+    next. (Asking first for what is missing on screen did nothing measurable: the frame that
+    shows it sends it.) The link's speed was also timed from
     the last answer instead of from the send, and read 3.2 s per MB on a link of 0.6: pictures
     went out at half resolution again. Each is now timed from its own send.
 
-    Frames per swipe, at 1.6 MB/s with answers 30 ms late, in the bench's six swipes:
+    Frames per swipe, at 1.6 MB/s with answers 30 ms late, in the bench's six swipes. 0.5.0 was
+    measured with trace lines added to it and nothing else changed:
 
-    | | Before | After |
+    | | 0.5.0 | Now |
     |---|---|---|
-    | With a half-resolution band | 318 | 0 |
-    | Same, right after focus | 455 | 0 |
-    | With an empty band, fast flicks right after focus | 85 | 3 to 22 |
-    | Worst 5% of the time between frames, at the terminal | 17 ms | 17 ms, 26 to 34 up |
+    | With a half-resolution band | 392 to 399 | 0 |
+    | Same, right after focus | 560 to 573 | 0 |
+    | With an empty band, fast flicks right after focus | 78 to 81 | 8 to 28 |
+    | Slowest 5% of the time between frames, as written | 24 to 25 ms | 17 ms |
+    | Same, at the terminal | 23 to 25 ms | 17 ms down, 30 to 37 up and after focus |
+    | Image data sent, without focus changes | 3.2 MB | 4.6 to 4.9 MB |
+
+    Bands in 15 shades at full resolution carry half as much again as half-resolution ones,
+    and a frame waits behind them on the link: scrolling up, or right after focus, the slowest
+    frames reach the terminal later than before.
 
     A flick of 12,000 px/s right after focus still outruns a 1.6 MB/s link: it needs about
     37 bands a second in 15 colors. A frame also waits for each picture sent before it, 12 to
@@ -217,14 +233,26 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
     colors takes 17 ms to render, up to 45, and the odd frame of a swipe comes 25 to 90 ms late.
     Sending all ten pages ahead in 15 colors, instead of three and the rest at half
     resolution, keeps those late frames rarer: the half-resolution bands had to be rendered
-    again mid-swipe.
+    again mid-swipe. It takes twice the pixels, and under Herdr's limit (below) only about 4
+    pages fit ahead at fit width or in a large pane, 10 at fit page. Flipping quickly past them,
+    each turn waits for its page (80 kB, 50 ms on Herdr's link). Tried: three pages sharp and
+    the rest rough, as before; then the slowest 5% of the frames of a fast swipe at fit page
+    reach the terminal after 30 to 39 ms instead of 17. Also tried: rough pages first, then 15
+    colors while there is room. No turn waits, but a swipe back up shows the rough ones left
+    behind (56 half-resolution frames in one).
+  - Zoomed in past the pane, fast swipes in Herdr showed large black regions. Replaying
+    pdfview's own output into Herdr showed why: once it holds about 128 MiB of pictures, at 4
+    bytes a pixel, Herdr drops the oldest ones not on screen without a word. pdfview kept up to
+    60 million pixels, sized for kitty and Ghostty. It keeps 30 million now (`HELD_PIXELS`).
   - Faster than the link. In Herdr, swipes that peak at 25,000 to 47,000 px/s uncover a band
     every frame or two, and a band of a page with figures is 60 to 70 kB in 15 colors: the link
     carries one in 40 ms. Until the next receipt says the link is slow, and half resolution
     follows, up to five bands wait. Their cells now take the color of the paper, learned from
     the pictures drawn so far, so they show blank paper instead of the pane's black. Not done:
     picking half resolution from the speed of the glide and the size of its bands, before a
-    receipt says so.
+    receipt says so. The link's speed also reads high, 0.8 to 0.9 s per MB on a link of 0.625,
+    since the time pdfview takes to read the answer counts too: under about 1.4 MB/s, glides
+    go back to half resolution.
   - Not done: 120 frames a second (Herdr would carry twice the placements, and most displays
     are 60 Hz), and rendering in a background thread (a band takes 2 to 4 ms on a paper; it
     would help on slides full of pictures).
