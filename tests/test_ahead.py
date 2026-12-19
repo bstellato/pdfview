@@ -1,9 +1,11 @@
 """Sending pages ahead, checked against a model of the terminal's image memory."""
 import base64
 import dataclasses
+import importlib.util
 import io
 import itertools
 import os
+import pathlib
 import random
 import re
 import time
@@ -517,6 +519,23 @@ def test_trace(sample, monkeypatch, tmp_path):
     assert "kB=" in log.read_text() and "write_ms=" in log.read_text()
 
 
+def test_bench_scroll_reads_the_trace(long, monkeypatch, tmp_path, capsys):
+    """bench/scroll.py reads what the trace writes: a field renamed on one side breaks the other."""
+    spec = importlib.util.spec_from_file_location("scroll", pathlib.Path(__file__).parents[1] / "bench" / "scroll.py")
+    scroll = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scroll)
+    log = tmp_path / "trace.log"
+    monkeypatch.setenv("PDFVIEW_TRACE", str(log))
+    pane = Pane(long)
+    monkeypatch.setattr(viewer.time, "time", lambda: pane.now)       # the trace on the pane's clock
+    pane.rest()
+    pane.scroll(*[DOWN] * 10, gap=0.05, check=False)
+    pane.rest()                                       # the frame at rest ends the glide
+    scroll.report(scroll.read(log))
+    glide = re.search(r"^1 +(\d+) ", capsys.readouterr().out, re.MULTILINE)
+    assert glide and int(glide[1]) > 10                               # one glide, with its frames
+
+
 def test_a_terminal_that_draws_pictures_a_pixel_short_shows_no_line(long):
     pane = Pane(long)
     pane.rest()
@@ -541,6 +560,19 @@ def test_a_short_wait_ends_on_time_or_at_once_when_a_key_comes():
     assert viewer.ready([read], 0.5) == [read] and time.monotonic() - start < 0.1
     os.close(read)
     os.close(write)
+
+
+def test_a_short_wait_ends_on_time_when_the_system_wakes_it_late(monkeypatch):
+    now = [0.0]
+
+    def late(fds, _, __, timeout):                    # macOS: up to half the timeout late
+        now[0] += 1.5 * timeout
+        return [], [], []
+
+    monkeypatch.setattr(viewer.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(viewer.select, "select", late)
+    assert viewer.ready([], viewer.FRAME) == []
+    assert viewer.FRAME <= now[0] < viewer.FRAME + 0.0005             # one wait would end after 25 ms
 
 
 def test_write_all_finishes_short_writes(monkeypatch):
@@ -574,6 +606,21 @@ def test_a_steady_swipe_glides_at_a_steady_speed_and_stops_soon(long):
     assert frames[-1][1] == pytest.approx(frames[0][1] + 20 * 60, abs=60)
     end = next(t for t, y in frames if y == frames[-1][1])
     assert end - frames[0][0] < 20 * 0.1 + 0.3         # the old glide crept on for most of a second
+
+
+def test_frames_keep_a_60_hz_beat_though_each_comes_a_little_late(long):
+    pane = Pane(long)
+    pane.rest()
+    assert pane.v.handle([DOWN]) == "draw"
+    pane.v.draw()
+    beats = [pane.v.framed]
+    for _ in range(8):
+        pane.now = pane.v.framed + viewer.FRAME + 0.002                # each frame comes 2 ms late
+        assert pane.v.idle() == "draw"
+        pane.v.draw()
+        beats.append(pane.v.framed)
+        assert pane.v.pause(None) == pytest.approx(viewer.FRAME - 0.002)   # and the next is on time
+    assert [b - a for a, b in itertools.pairwise(beats)] == pytest.approx([viewer.FRAME] * 8)
 
 
 @pytest.mark.parametrize("keys", ["", "w", "+", "-", "wd", "www+"])

@@ -85,7 +85,7 @@ def report(events, starts=None):
                       if b[0] - a[0] < 0.1 and "there" in a[1] and "there" in b[1]) or [math.nan]
         during = [v for (t, kind, v) in glide if kind == "ahead"] + [v for _, v in frames if v["kB"] > 2]
         gap = statistics.median(1000 * (b - a) for a, b in itertools.pairwise(steps) if b > a) if len(steps) > 2 else 0
-        count = {key: sum(v.get(key, 0) > 0 for _, v in frames) for key in ("few", "half", "holes", "new")}
+        count = {key: sum(v[key] > 0 for _, v in frames) for key in ("few", "half", "holes", "new")}
         print(f"{name:9} {len(frames):6} {gaps[len(gaps) // 2]:14.1f} {gaps[int(0.95 * len(gaps))]:5.1f} "
               f"{gaps[-1]:5.1f} {late[int(0.95 * len(late))]:10.1f} {late[-1]:5.1f}  "
               f"{spread([(t, v['y']) for t, v in frames]):6.2f}  {count['few']:9} {count['half']:8} "
@@ -156,7 +156,8 @@ def swipes():
 def swipe(path, rate, delay, cold=False):
     """Run pdfview on path, swipe, and return its trace. Cold: each swipe comes 0.2 s after the pane regains
     focus, when pdfview no longer counts on the pages it sent ahead."""
-    log = tempfile.mktemp(suffix=".log")
+    handle, log = tempfile.mkstemp(suffix=".log")
+    os.close(handle)
     env = dict(os.environ, PDFVIEW_TRACE=log, COLUMNS=str(COLS), LINES=str(LINES))
     pid, fd = pty.fork()
     if pid == 0:
