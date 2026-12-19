@@ -16,8 +16,7 @@ BAND_ROWS = 10
 BAND_WIDTH = 3             # at most this many times what the pane shows
 # A glide lasts this many times the usual time between two scroll steps, within these bounds in seconds.
 GLIDE_RATIO, GLIDE_MIN, GLIDE_MAX = 3.0, 0.1, 0.25
-KICK = 3.0                 # a glide from rest starts at this many times its mean speed, and slows down
-KICK_MIN = 0.5             # and one that follows another at least at half of it
+KICK = 3.0                 # a glide from rest starts at this many times its mean speed (more goes past the view)
 
 
 @dataclass(frozen=True)
@@ -197,7 +196,7 @@ class Glide:
         self.last, self.began, self.start = now, now, lag - way
         # Keep the speed of the moment. Between 0 and 3 the curve never goes past the view and back.
         keep = -self.speed_before * self.length / self.start if self.start else 0.0
-        self.kick = max(KICK_MIN, min(3.0, keep)) if self.speed_before else KICK
+        self.kick = max(0.0, min(3.0, keep)) if self.speed_before else KICK
 
     def stop(self):
         self.start = 0.0

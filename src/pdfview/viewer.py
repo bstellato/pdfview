@@ -359,9 +359,8 @@ class Viewer:
         if self.moving() or self.lag:                 # a sharp page now would hold up the next turn
             if self.ahead and self.answers:
                 shown = [(n, lay, lay.bands()[s.band]) for n, lay in self.in_view() for s in lay.slices()]
-                empty = [p for p in shown if not self.best(level(p, len(LEVELS) - 1))]
-                # What is missing on screen, what comes into view next, and then better ones for what shows.
-                yield from (level(p, self.passing()) for p in [*empty, *near, *shown])
+                # What comes into view next, and then better ones for what shows. A frame sends what is missing.
+                yield from (level(p, self.passing()) for p in [*near, *shown])
                 if not self.scrolling:                # rough pages to flip to; a glide would wait behind them
                     yield from (level(p, 2) for p in self.ahead_of_view(AHEAD))
             return
@@ -550,8 +549,7 @@ class Viewer:
         now = self.clock()
         self.lag = self.motion.lag(now)
         if abs(self.lag) < 0.5:
-            self.lag = 0.0
-            self.motion.stop()
+            self.halt()
         # Frames keep to a beat: timed from the frame before, each would come a little late, and a 60 Hz
         # display would miss one every few frames. After a long stop the beat starts again.
         beats = math.floor((now + 0.001 - self.framed) / FRAME)
@@ -768,10 +766,15 @@ class Viewer:
         self.write(self.last_bottom)
 
     # --- actions ----------------------------------------------------------
+    def halt(self):
+        """The screen is where the view is: nothing glides."""
+        self.lag = 0.0
+        self.motion.stop()
+
     def still(self):
         """Nothing glides, and no other page shows: what follows is a jump."""
-        self.pull = self.lag = 0.0
-        self.motion.stop()
+        self.pull = 0.0
+        self.halt()
         self.scrolling = False
 
     def slide(self, way):
@@ -969,8 +972,8 @@ class Viewer:
             return
         self.contents = self.contents or toc.Contents(self.doc.outline())
         self.contents.open(self.section(), layout.page_rows(self.term_size()[1]))
-        self.in_contents, self.lag = True, 0.0        # nothing glides behind it
-        self.motion.stop()
+        self.in_contents = True
+        self.halt()                                   # nothing glides behind it
 
     def contents_key(self, k, mouse):
         """A key or a mouse event while the table of contents is on screen."""

@@ -200,7 +200,7 @@ def test_a_step_keeps_the_speed_of_the_glide_and_never_goes_past_the_view():
         before = glide.speed(now)
         glide.step(now, 60)
         if before:
-            assert glide.speed(now) == pytest.approx(before) or glide.kick in (layout.KICK_MIN, 3.0)
+            assert glide.speed(now) == pytest.approx(before) or glide.kick in (0.0, 3.0)
         assert all(glide.lag(now + t / 1000) <= 0 for t in range(400))
         now += gap
 
