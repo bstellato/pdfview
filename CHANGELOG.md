@@ -8,6 +8,7 @@ version may change keys or defaults. One line per item: GitHub keeps line breaks
 - Smoother scrolling: a glide keeps a steady speed, stops within a quarter of a second of the last wheel step, and moves on every refresh of a 60 Hz display.
 - No more thin lines across the page while it scrolls. Pictures are no longer at half resolution while they glide, and the pictures of a page overlap by a row, so no gap shows where they meet.
 - No more black bands where the page comes in during a fast swipe, on a terminal far away or right after the pane regains focus. A swipe faster than the link can carry shows blank paper there until the page arrives, as Preview does.
+- Zoomed in past the pane, a fast swipe in Herdr no longer leaves black regions. pdfview keeps at most 30 million pixels in the terminal, under the 128 MiB Herdr holds.
 - `bench/scroll.py` says how smooth scrolling is, from a `PDFVIEW_TRACE` log or a swipe it makes itself.
 
 ## 0.5.0 (2026-12-17)

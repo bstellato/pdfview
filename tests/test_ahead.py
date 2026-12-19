@@ -795,8 +795,8 @@ def test_a_long_document_at_high_zoom(long, keys):
     pane.rest()                                       # fails when it never ends
     if len(keys) < 6:                                 # else the page to compare with is too large for Pillow
         pane.check()
-    assert sum(4 * width * height for width, height in (h.shape for h in pane.v.held.values())) < 320e6
-    views = [views[0] for views in itertools.islice(pane.v.wanted(), 5)]
+    assert sum(4 * width * height for width, height in (h.shape for h in pane.v.held.values())) < 128 * 2 ** 20
+    views = [views[0] for views in itertools.islice(pane.v.wanted(), 3)]
     assert all(map(pane.v.fresh, views))              # the nearest ones are there
 
 
