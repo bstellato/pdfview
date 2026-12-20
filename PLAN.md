@@ -1,66 +1,29 @@
-# Plan and design notes
+# Design notes
 
-What comes next, then what was done and why, with the measurements behind each decision.
-Each piece of work is one pull request with CI green. `CHANGELOG.md` has what each release
-brought.
-
-## Open
-
-- [ ] **Bands full of photos.** A sharp band of a slide full of photos can pass 1.5 MB. One
-  slide on screen then holds more than the 2.5 MB pdfview lets Herdr hold, and nothing is
-  sent ahead. A cap on the size of a band, rendering it coarser, would fix it.
-- [ ] **Report upstream.** What is left for Herdr: the pane's pixel size is 0x0,
-  images over about 3 MB are dropped, and attached clients get no image replay
-  (check this one in the app first). None of it blocks us now. Workarounds to drop once Herdr
-  is fixed:
-  - Images over about 3 MB are dropped: `MAX_PNG` and `HELD_BYTES` in `viewer.py`.
-  - The oldest hidden images are dropped once it holds 128 MiB: `HELD_PIXELS`.
-  - An edge drawn a fraction of a pixel short, or a frame shown half done: bands overlap by a
-    row (`layout.py`, 9% more data on every terminal), and `show()` places pictures in the
-    order the page moves.
-  - The color of the cells on the edge stretched into the pane's border: `paper_cells()`
-    keeps off them.
-- [ ] **homebrew-core.** Core asks for a stable release history and a
-  minimum of public interest (stars, forks, watchers), and it builds every
-  dependency from source. Apply once the tool has both; until then the tap is
-  the supported route. Core has no PDFium formula, so getting in would mean
-  packaging PDFium there first or a core-only build on another engine.
-- Smaller ones, noted below where they came up:
-  - Scrolling (3): pick half resolution from the speed of a glide and the size of its bands,
-    before a receipt says the link is slow. Time the link without pdfview's own delay: it
-    reads high, and under about 1.4 MB/s glides go back to half resolution. Render in a
-    background thread, for slides full of pictures.
-  - Forward search (6): about 2% of the source lines end a page, and for those the highlight
-    lands on the footer.
-  - Selecting (7): scroll by dragging to the edge of the pane, and select a word (a
-    double-click opens the LaTeX source now).
-
-## Later, not planned yet
-
-- Two-page layout.
-- A hook in the dotfiles (Brewfile entry, opener for PDF links agents print).
+What was done, why, and the measurements behind each decision, in the order it landed.
+What comes next is in [ROADMAP.md](ROADMAP.md).
 
 ## 1. Continuous integration
 
-- [x] GitHub Actions workflow (`.github/workflows/ci.yml`) on every push to
+- GitHub Actions workflow (`.github/workflows/ci.yml`) on every push to
   `main` and every pull request.
   - Matrix: `ubuntu-latest` and `macos-latest`; Python 3.11 and 3.15 (oldest
     supported and newest).
   - Steps: `uv sync --locked`, `uv run ruff check`, `uv run pytest --cov`.
   - The pty tests need no real terminal, so they run on the hosted runners.
     They wait on conditions with a 10 s timeout, not on fixed sleeps.
-- [x] Weekly scheduled run (Mondays) with the newest dependencies
+- Weekly scheduled run (Mondays) with the newest dependencies
   (`uv sync --upgrade`), so an upstream release that breaks rendering or links
   shows up within a week. GitHub pauses schedules after 60 days without
   repository activity; the run's failure email is the signal to look.
-- [x] Coverage in the job summary, including the viewer process the pty tests
+- Coverage in the job summary, including the viewer process the pty tests
   start. Floor at 75% (measured 80%); raise it in step 2.
-- [x] `main` requires the `ci` check; work goes through pull requests. The rule
+- `main` requires the `ci` check; work goes through pull requests. The rule
   does not bind the repository admin, so an emergency push stays possible.
 
 ## 1b. PDF engine: PyMuPDF to pypdfium2
 
-- [x] Replace PyMuPDF with pypdfium2 (PDFium) plus Pillow for drawing.
+- Replace PyMuPDF with pypdfium2 (PDFium) plus Pillow for drawing.
 
 Why: PyMuPDF 2.x (October 2026 on) hard-depends on onnxruntime, numpy, and its
 layout and LLM packages. That is a 257 MB install with no Python 3.15 wheels,
@@ -83,12 +46,12 @@ Done on 2026-12-15: 309 tests, 97% coverage, 27 s (the pty tests take most of it
 Before, most logic sat inside `Viewer`, next to the terminal I/O, so it could only
 be tested through a pty.
 
-- [x] Split the pure logic out of `Viewer`, with no behavior change:
+- Split the pure logic out of `Viewer`, with no behavior change:
   - `layout.py`: pane size, cell size, page size, zoom, pan in; box and clip out.
   - `term.py`: kitty image framing, reply parsing, key tokenizing, mouse events.
   - `statusline.py`: bar text and colors from a plain state record.
   - `Viewer` keeps state, key handling, and the event loop.
-- [x] Unit tests on those modules (fast, no pty):
+- Unit tests on those modules (fast, no pty):
   - Layout: fit page and fit width, zoom limits, pan clamping, pages wider or
     taller than the pane, one-cell panes.
   - Click mapping: screen cell to page point and back, at every zoom and pan.
@@ -102,16 +65,16 @@ be tested through a pty.
     hyperlink wrapper.
   - Key handling as a state machine: counts, jump history, hints with more than
     26 links, command parsing.
-- [x] Document tests: rotated pages, named destinations, links to other files,
+- Document tests: rotated pages, named destinations, links to other files,
   encrypted and damaged files, a file replaced while open, search across pages.
-- [x] More pty tests for what only the full program shows: resize, reload on
+- More pty tests for what only the full program shows: resize, reload on
   file change, the pager and return from it, clean terminal state after SIGTERM,
   the password prompt.
-- [x] Target: 90% line coverage, measured in CI (`fail_under = 90`).
+- Target: 90% line coverage, measured in CI (`fail_under = 90`).
 
 What CI cannot test is Herdr itself. For that:
 
-- [x] `pdfview --check-terminal`: shows a few image variants and asks y/n after
+- `pdfview --check-terminal`: shows a few image variants and asks y/n after
   each (one-step PNG, upload then place, large image, mouse click, clipboard,
   hyperlink). It saves the answers to a file. Run it after a Herdr update to
   learn which limits have lifted.
@@ -133,20 +96,20 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
 | 10 turns, 30 ms apart | 7.9 MB | 3.2 MB |
 | Render and encode, per page | 34 ms | 13 ms |
 
-- [x] **Measure first.** `PDFVIEW_TRACE=file` and `bench/bench.py`.
-- [x] **Send the next page ahead.** The earlier blank pages came from clearing the
+- **Measure first.** `PDFVIEW_TRACE=file` and `bench/bench.py`.
+- **Send the next page ahead.** The earlier blank pages came from clearing the
   screen between upload and place, which drops every image. Page turns no longer
   clear. The core forwards an upload at once and a later `place` is 76 bytes.
   It does not replay images to a client that attaches later (`hc attach`), so
   uploads are forgotten when the pane regains focus and after two minutes.
-- [x] **Send less.** One image pixel per display pixel instead of three, rendered
+- **Send less.** One image pixel per display pixel instead of three, rendered
   to exactly the box so nothing is resampled. Grayscale for pages without color.
   Row filters made files 10 to 15% larger, so rows stay unfiltered.
-- [x] **Show something at once.** While pages flip by, half resolution; the sharp
+- **Show something at once.** While pages flip by, half resolution; the sharp
   page follows when the keys rest.
-- [x] **Drop stale work.** Keys that queue up during a draw are handled together,
+- **Drop stale work.** Keys that queue up during a draw are handled together,
   then drawn once.
-- [x] **Scroll fast without falling behind** (2026-12-16). One page ahead was not
+- **Scroll fast without falling behind** (2026-12-16). One page ahead was not
   enough for a burst of turns, and on a slow link (a Tailscale relay, for example)
   the sharp pages sent in between queued up in front of the next key press.
   - Ten pages go ahead in the direction of reading, the far ones rough: half
@@ -167,7 +130,7 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
   | 1 MB/s | 15, 33 ms apart | 1836 ms | 181 ms |
 - Dropped: rendering in a background worker. At 13 ms per page it would not show.
 
-- [x] **Smooth scrolling** (2026-12-16). Scrolling sends no images, only which part of them
+- **Smooth scrolling** (2026-12-16). Scrolling sends no images, only which part of them
   to show where, 60 times a second.
   - The protocol handles everything in order, so a frame waits for the picture sent before it.
     In a session in Herdr, a 230 kB picture took 143 ms, and the glide stopped for as long.
@@ -187,7 +150,7 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
   | 1.6 MB/s | 131 ms | 68 ms | 33 ms |
   | 10 MB/s | 30 ms | 27 ms | 29 ms |
 
-- [x] **Smoother scrolling, and no lines across the page** (2026-12-18). `bench/scroll.py`
+- **Smoother scrolling, and no lines across the page** (2026-12-18). `bench/scroll.py`
   measures it, from a `PDFVIEW_TRACE` log of a real swipe or with a terminal played in a pty.
   - The glide eased toward its target with a lag that decayed by e every 0.11 s. Each wheel
     event set off a new burst, so at 10 events a second the speed swung between 740 and
@@ -277,7 +240,7 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
 
 Done on 2026-12-16.
 
-- [x] `c` or `:toc` opens the outline as a full-pane text list (`o` was taken by zoom
+- `c` or `:toc` opens the outline as a full-pane text list (`o` was taken by zoom
   out). Opening takes 0.2 ms and 4 kB on a book with 216 entries.
   - `j`/`k` move, `Enter` or a click jumps (and records the jump for `Ctrl-o`),
     `h`/`l` fold and unfold a level, `/` filters, `q`, `c`, or `Esc` closes.
@@ -285,10 +248,10 @@ Done on 2026-12-16.
     folded, except around that section.
   - The page's image stays in the terminal, so closing sends nothing. The page of the
     selected section goes ahead once the cursor rests on it.
-- [x] The bottom line names the current section. A long title is shortened before any
+- The bottom line names the current section. A long title is shortened before any
   other part has to go.
-- [x] Documents without an outline get a clear message.
-- [x] The list is its own module, `toc.py`, without I/O. Unit tests for nesting, folding,
+- Documents without an outline get a clear message.
+- The list is its own module, `toc.py`, without I/O. Unit tests for nesting, folding,
   filter, scrolling, and the current section of a page; pty test for open, jump, back,
   close. The random-key test against the terminal model includes the list.
 
@@ -296,38 +259,38 @@ Done on 2026-12-16.
 
 Goal: `brew install pdfview` works on a Mac with nothing else set up.
 
-- [x] **Releases first.** Tag versions (`v0.2.0`, ...), keep a `CHANGELOG.md`,
+- **Releases first.** Tag versions (`v0.2.0`, ...), keep a `CHANGELOG.md`,
   and let a workflow build the release from the tag (`release.yml`). A formula needs
   a fixed version and checksum to point at. Pull requests that touch the version or
   the changelog run the build too, without publishing.
-- [x] **Own tap.** [bstellato/homebrew-tap](https://github.com/bstellato/homebrew-tap)
+- **Own tap.** [bstellato/homebrew-tap](https://github.com/bstellato/homebrew-tap)
   with a `pdfview` formula: `brew install bstellato/tap/pdfview`. It installs into
   its own Python environment, so it does not depend on `uv` or the user's Python.
   The formula names the wheels that the release's `uv.lock` names: pypdfium2's source
   package would download PDFium during the build. Apple silicon only, because Homebrew
   has no prebuilt Python for Intel Macs anymore.
-- [x] **Formula checks in CI.** `brew style`, `brew audit --strict`, `brew install`, and
+- **Formula checks in CI.** `brew style`, `brew audit --strict`, `brew install`, and
   `brew test` (open a PDF, wait for the first page) on a macOS runner, on every change
   to the tap and weekly.
-- [x] **Automatic updates.** The tap looks for a new release once a day and commits the
+- **Automatic updates.** The tap looks for a new release once a day and commits the
   new formula when it installs and passes its test. No pull request and no token: the
   tag is the decision. GitHub pauses schedules after 60 quiet days; then start the
   Update workflow by hand.
-- [x] **PyPI**, for Linux and Intel Macs. The release workflow publishes there without a
+- **PyPI**, for Linux and Intel Macs. The release workflow publishes there without a
   token: PyPI trusts the workflow (trusted publishing).
 
 ## 6. SyncTeX
 
 Issue #21: forward and backward search with Neovim and vimtex.
 
-- [x] **Forward search.** `--synctex-forward` asks TeX's `synctex` for the place and sends
+- **Forward search.** `--synctex-forward` asks TeX's `synctex` for the place and sends
   it to the running viewer through a Unix socket (`remote.py`). No plugin: vimtex's "general"
   viewer runs the command. On a 50-page paper, 0.2 s from `:VimtexView` to the new page.
   - `synctex` lists more than the line: boxes up to the whole page, and the footer when the
     page ended there. The highlight starts from the best match and grows over the lines that touch it.
   - Left: about 2% of the source lines in that paper end a page, and for those the best
     match is the footer.
-- [x] **Backward search.** A double-click beside links opens its source line, through
+- **Backward search.** A double-click beside links opens its source line, through
   `:VimtexInverseSearch` (it finds the right Neovim) or `PDFVIEW_EDITOR`. Under 0.2 s.
   - A cell is almost two lines of text high with the whole page in a 40-row pane, so clicks
     are read in pixels (mode 1016) where the terminal says that it can. Herdr does.
@@ -337,7 +300,7 @@ Issue #21: forward and backward search with Neovim and vimtex.
 
 Done on 2026-12-17.
 
-- [x] **Drag to select, let go to copy** (OSC 52, as for links). Moving by less than a cell is still
+- **Drag to select, let go to copy** (OSC 52, as for links). Moving by less than a cell is still
   a click, so links and the double-click to the source work as before. `Esc` or a click removes it.
   - The selection is a see-through picture over the page's (kitty layers, `z=1`), about 1 KB. A mouse
     move takes 1.2 ms and sends 0.6 KB; drawing the page again would send 70 KB for every one.
