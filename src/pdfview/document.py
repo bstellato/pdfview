@@ -137,6 +137,21 @@ def png_size(png):
     return struct.unpack(">II", png[16:24])
 
 
+def gray_shades(image):
+    """A gray image in 15 even shades, and room for one more: half the bytes, and the same to the eye on text.
+
+    The paper, its most common gray, keeps its exact shade: next to a sharp picture, any other would show an edge."""
+    gray = image.convert("L")
+    counts = gray.histogram()
+    paper = counts.index(max(counts))
+    shades = [round(k * 255 / 14) for k in range(15)]
+    shades[round(paper * 14 / 255)] = paper
+    nearest = [min(range(15), key=lambda k: abs(shades[k] - v)) for v in range(256)]
+    out = Image.frombytes("P", gray.size, gray.point(nearest).tobytes())
+    out.putpalette([shade for shade in shades for _ in range(3)])
+    return out
+
+
 def few_colors(image):
     """An image in 15 colors, and room for one more: a third of the bytes, for a page that is only passing by."""
     # This method keeps the paper's exact color; the faster octree shifts it, and the page would flicker.
@@ -211,6 +226,14 @@ class Document:
         self.pdf, self.pages, self.mtime = pdf, len(pdf), mtime
         self._pages, self._text = {}, {}               # open in PDFium, the one used last at the end
         self._sizes, self._links, self._lines, self._outline = {}, {}, {}, None
+        self._papers = {}                              # colors -> {page: the color of its paper}
+
+    def paper(self, n, colors=None):
+        """The color of page n's paper, from a picture drawn of it or of the nearest page drawn so far."""
+        known = self._papers.get(colors)
+        if not known:
+            return colors[0] if colors else (255, 255, 255)
+        return known[min(known, key=lambda k: abs(k - n))]
 
     def close(self):
         if self.pdf is not None:
@@ -465,8 +488,15 @@ class Document:
         # In turn, because color on color is darker: the current match, and a match in the marked line.
         for rects in (sum(found, []), current, [mark] if mark else []):
             self._highlight([to_px(r) for r in rects], image, dark=bool(colors))
+        known = self._papers.setdefault(colors, {})
+        if n not in known:                            # the most common value of each channel: the paper, mostly
+            counts = image.histogram()
+            known[n] = tuple(max(range(256), key=counts[256 * c:256 * c + 256].__getitem__) for c in range(3))
         # A page without color goes out as grayscale: the same picture in about half the bytes.
-        image = few_colors(image) if rough else image.convert("L") if is_gray(image) else image
+        if is_gray(image):
+            image = gray_shades(image) if rough else image.convert("L")
+        elif rough:
+            image = few_colors(image)
         if margin:
             image = with_margin(image, *margin)
         if not rough:

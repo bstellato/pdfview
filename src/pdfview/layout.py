@@ -2,15 +2,21 @@
 
 A terminal places images on whole cells, and shows any part of one. So a page goes out as
 pictures, and scrolling only names other parts of them. It is cut into bands, because
-everything else waits while a picture is on its way. A band also has the first row of the next
-one, or an empty margin at the edge of the page: two pictures can then always meet between two
-rows of cells. They are wider than the pane, so going sideways sends nothing either."""
+everything else waits while a picture is on its way. A band also has the first two rows of the
+next one, or an empty margin at the edge of the page: two pictures can then always meet between
+two rows of cells, and the upper one also covers the first row of the lower one. Where they meet,
+the terminal then never shows what is behind them, even when it draws an edge a fraction of a
+pixel short or shows a frame half done. They are wider than the pane, so going sideways sends
+nothing either."""
 import math
 from dataclasses import dataclass
 
 ZOOM_MIN, ZOOM_MAX = 0.25, 8.0
 BAND_ROWS = 10
 BAND_WIDTH = 3             # at most this many times what the pane shows
+# A glide lasts this many times the usual time between two scroll steps, within these bounds in seconds.
+GLIDE_RATIO, GLIDE_MIN, GLIDE_MAX = 3.0, 0.1, 0.25
+KICK = 3.0                 # a glide from rest starts at this many times its mean speed (more goes past the view)
 
 
 @dataclass(frozen=True)
@@ -29,6 +35,7 @@ class Slice:
     row: int               # 1-based
     rows: int
     skip: int
+    over: int = 0          # rows of the next slice that its picture covers too: 1 where another band follows
 
 
 @dataclass(frozen=True)
@@ -85,7 +92,7 @@ class Layout:
         """The pictures this page is cut into, from its top."""
         row, size = self.cell_h, BAND_ROWS * self.cell_h
         count = max(1, round(self.height / size))
-        return [Band(0 if k == 0 else k * size, self.height if k == count - 1 else (k + 1) * size + row,
+        return [Band(0 if k == 0 else k * size, self.height if k == count - 1 else (k + 1) * size + 2 * row,
                      row if k == 0 else 0, row if k == count - 1 else 0) for k in range(count)]
 
     def slices(self):
@@ -98,7 +105,7 @@ class Layout:
             k = max(0, min(len(bands) - 1, y // (BAND_ROWS * row)))
             band = bands[k]
             stop = end if k == len(bands) - 1 else min(end, math.ceil((bands[k + 1].start + top) / row))
-            out.append(Slice(k, r + 1, stop - r, y - band.start + band.above))
+            out.append(Slice(k, r + 1, stop - r, y - band.start + band.above, int(stop < end)))
             r = stop
         return out
 
@@ -155,6 +162,44 @@ class Layout:
         """Width and height of one screen cell, in page points."""
         return (self.view_w / self.full_w * page_w / self.box_cols,
                 self.view_h / self.full_h * page_h / self.box_rows)
+
+
+class Glide:
+    """How the screen follows a scroll: the lag, in pixels from the view to what the screen shows, over time.
+
+    Each scroll step starts a curve from the lag and speed of the moment to rest at the view. It lasts a few
+    times the usual time between two steps, so the next one comes before it slows down: a steady swipe moves
+    at a steady speed, and the screen stops soon after the last step. Firefox scrolls the same way."""
+
+    def __init__(self):
+        self.start, self.began, self.length, self.kick = 0.0, 0.0, GLIDE_MAX, 0.0
+        self.gap, self.last = None, -math.inf      # the usual time between two steps, and when the last came
+        self.speed_before = 0.0                    # the speed when the steps of the last read began
+
+    def lag(self, now):
+        """Where the curve is. Its shape: 1 - e(s) with e(s) = k s + (3 - 2k) s^2 + (k - 2) s^3, for k the kick."""
+        s, k = max(0.0, min(1.0, (now - self.began) / self.length)), self.kick
+        return self.start * (1 - s * (k + s * (3 - 2 * k + s * (k - 2))))
+
+    def speed(self, now):
+        """How fast the lag changes, in pixels per second."""
+        s, k = (now - self.began) / self.length, self.kick
+        return -self.start * (1 - s) * (k + (6 - 3 * k) * s) / self.length if 0 <= s < 1 else 0.0
+
+    def step(self, now, way):
+        """The view moved `way` pixels down. Steps in the same read of the terminal count as one."""
+        lag, gap = self.lag(now), now - self.last
+        if gap > 0.001:
+            self.speed_before = self.speed(now)
+            self.gap = None if gap > GLIDE_MAX else gap if self.gap is None else self.gap + 0.2 * (gap - self.gap)
+            self.length = GLIDE_MAX if self.gap is None else max(GLIDE_MIN, min(GLIDE_MAX, GLIDE_RATIO * self.gap))
+        self.last, self.began, self.start = now, now, lag - way
+        # Keep the speed of the moment. Between 0 and 3 the curve never goes past the view and back.
+        keep = -self.speed_before * self.length / self.start if self.start else 0.0
+        self.kick = max(0.0, min(3.0, keep)) if self.speed_before else KICK
+
+    def stop(self):
+        self.start = 0.0
 
 
 def page_rows(lines):

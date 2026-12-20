@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
+## 0.6.0 (2026-12-19)
+
+- Smoother scrolling: a glide keeps a steady speed, stops within a quarter of a second of the last wheel step, and moves on every refresh of a 60 Hz display.
+- No more thin lines across the page while it scrolls. On a link faster than about 1.5 MB/s, pictures are no longer at half resolution while they glide. The pictures of a page also overlap by a row, so no gap shows where they meet.
+- No more black bands where the page comes in during a fast swipe, on a terminal far away or right after the pane regains focus. A swipe faster than the link can carry shows blank paper there until the page arrives, as Preview does.
+- Zoomed in past the pane, a fast swipe in Herdr no longer leaves black regions. pdfview keeps at most 30 million pixels in the terminal, under the 128 MiB Herdr holds.
+- The ten pages sent ahead are all in 15 shades or colors, so a glide never shows a rough one. At fit width or in a large pane, only about 4 of them fit: flipping quickly past them, each turn waits for its page, about 50 ms in Herdr.
+- `bench/scroll.py` says how smooth scrolling is, from a `PDFVIEW_TRACE` log or a swipe it makes itself.
+
 ## 0.5.0 (2026-12-17)
 
 - Select text on the page with the mouse: drag over it, and it is on the clipboard when you let go. `Esc` or a click removes the highlight.

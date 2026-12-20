@@ -64,6 +64,11 @@ def background(color):
     return "\x1b[48;2;{};{};{}m".format(*color)
 
 
+def fill(cols, color=None):
+    """Cells from the cursor on in a color, or back in the pane's own: under a picture that has yet to come."""
+    return b"\x1b[m" + (background(color).encode() if color else b"") + b"\x1b[%dX\x1b[m" % cols
+
+
 def _transmit(control, png):
     data = base64.b64encode(png)
     chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)] or [b""]
