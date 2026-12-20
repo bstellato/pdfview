@@ -3,7 +3,7 @@
 Versions follow [semantic versioning](https://semver.org); before 1.0, a minor
 version may change keys or defaults. One line per item: GitHub keeps line breaks in release notes.
 
-## Unreleased
+## 0.6.0 (2026-12-19)
 
 - Smoother scrolling: a glide keeps a steady speed, stops within a quarter of a second of the last wheel step, and moves on every refresh of a 60 Hz display.
 - No more thin lines across the page while it scrolls. On a link faster than about 1.5 MB/s, pictures are no longer at half resolution while they glide. The pictures of a page also overlap by a row, so no gap shows where they meet.
