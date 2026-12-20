@@ -251,7 +251,7 @@ publishes it on PyPI and as a GitHub release with the changelog section as its n
 [Homebrew tap](https://github.com/bstellato/homebrew-tap) picks it up within a day, or
 at once with `gh workflow run update.yml --repo bstellato/homebrew-tap`.
 
-The roadmap is in [PLAN.md](https://github.com/bstellato/pdfview/blob/main/PLAN.md).
+What comes next, and the design notes behind what is done, are in [PLAN.md](https://github.com/bstellato/pdfview/blob/main/PLAN.md).
 
 ## Related projects
 

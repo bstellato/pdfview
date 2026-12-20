@@ -1,17 +1,44 @@
-# Development plan
+# Plan and design notes
 
-Status on 2026-12-15: version 0.1.0 pages, zooms, searches, and follows links.
-It has 17 tests and no CI. This plan covers four pieces of work, in the order
-they should land. Each step is one pull request with CI green.
+What comes next, then what was done and why, with the measurements behind each decision.
+Each piece of work is one pull request with CI green. `CHANGELOG.md` has what each release
+brought.
 
-## Order and reasons
+## Open
 
-1. **Continuous integration.** First, so every later step is checked.
-2. **Unit tests, with the refactor they need.** Before the speed work, because
-   the speed work changes the drawing code that is hardest to check by eye.
-3. **Speed.**
-4. **Table of contents view.**
-5. **Homebrew package.**
+- [ ] **Bands full of photos.** A sharp band of a slide full of photos can pass 1.5 MB. One
+  slide on screen then holds more than the 2.5 MB pdfview lets Herdr hold, and nothing is
+  sent ahead. A cap on the size of a band, rendering it coarser, would fix it.
+- [ ] **Report upstream.** What is left for Herdr: the pane's pixel size is 0x0,
+  images over about 3 MB are dropped, and attached clients get no image replay
+  (check this one in the app first). None of it blocks us now. Workarounds to drop once Herdr
+  is fixed:
+  - Images over about 3 MB are dropped: `MAX_PNG` and `HELD_BYTES` in `viewer.py`.
+  - The oldest hidden images are dropped once it holds 128 MiB: `HELD_PIXELS`.
+  - An edge drawn a fraction of a pixel short, or a frame shown half done: bands overlap by a
+    row (`layout.py`, 9% more data on every terminal), and `show()` places pictures in the
+    order the page moves.
+  - The color of the cells on the edge stretched into the pane's border: `paper_cells()`
+    keeps off them.
+- [ ] **homebrew-core.** Core asks for a stable release history and a
+  minimum of public interest (stars, forks, watchers), and it builds every
+  dependency from source. Apply once the tool has both; until then the tap is
+  the supported route. Core has no PDFium formula, so getting in would mean
+  packaging PDFium there first or a core-only build on another engine.
+- Smaller ones, noted below where they came up:
+  - Scrolling (3): pick half resolution from the speed of a glide and the size of its bands,
+    before a receipt says the link is slow. Time the link without pdfview's own delay: it
+    reads high, and under about 1.4 MB/s glides go back to half resolution. Render in a
+    background thread, for slides full of pictures.
+  - Forward search (6): about 2% of the source lines end a page, and for those the highlight
+    lands on the footer.
+  - Selecting (7): scroll by dragging to the edge of the pane, and select a word (a
+    double-click opens the LaTeX source now).
+
+## Later, not planned yet
+
+- Two-page layout.
+- A hook in the dotfiles (Brewfile entry, opener for PDF links agents print).
 
 ## 1. Continuous integration
 
@@ -139,17 +166,6 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
   | 1 MB/s | 8, 200 ms apart | 2003 ms | 1 ms |
   | 1 MB/s | 15, 33 ms apart | 1836 ms | 181 ms |
 - Dropped: rendering in a background worker. At 13 ms per page it would not show.
-- [ ] **Report upstream.** What is left for Herdr: the pane's pixel size is 0x0,
-  images over about 3 MB are dropped, and attached clients get no image replay
-  (check this one in the app first). None of it blocks us now. Workarounds to drop once Herdr
-  is fixed:
-  - Images over about 3 MB are dropped: `MAX_PNG` and `HELD_BYTES` in `viewer.py`.
-  - The oldest hidden images are dropped once it holds 128 MiB: `HELD_PIXELS`.
-  - An edge drawn a fraction of a pixel short, or a frame shown half done: bands overlap by a
-    row (`layout.py`, 9% more data on every terminal), and `show()` places pictures in the
-    order the page moves.
-  - The color of the cells on the edge stretched into the pane's border: `paper_cells()`
-    keeps off them.
 
 - [x] **Smooth scrolling** (2026-12-16). Scrolling sends no images, only which part of them
   to show where, 60 times a second.
@@ -256,9 +272,6 @@ cells of 18x41 pixels, on a color document of mixed text and figures:
   - Not done: 120 frames a second (Herdr would carry twice the placements, and most displays
     are 60 Hz), and rendering in a background thread (a band takes 2 to 4 ms on a paper; it
     would help on slides full of pictures).
-  - [ ] **Bands full of photos.** A sharp band of such a slide can pass 1.5 MB: one slide on
-    screen then holds more than Herdr's 2.5 MB, and nothing is sent ahead, before this change
-    as after. A cap on the size of a band, rendering it coarser, would fix it.
 
 ## 4. Table of contents view
 
@@ -300,11 +313,6 @@ Goal: `brew install pdfview` works on a Mac with nothing else set up.
   new formula when it installs and passes its test. No pull request and no token: the
   tag is the decision. GitHub pauses schedules after 60 quiet days; then start the
   Update workflow by hand.
-- [ ] **homebrew-core later.** Core asks for a stable release history and a
-  minimum of public interest (stars, forks, watchers), and it builds every
-  dependency from source. Apply once the tool has both; until then the tap is
-  the supported route. Core has no PDFium formula, so getting in would mean
-  packaging PDFium there first or a core-only build on another engine.
 - [x] **PyPI**, for Linux and Intel Macs. The release workflow publishes there without a
   token: PyPI trusts the workflow (trusted publishing).
 
@@ -340,8 +348,3 @@ Done on 2026-12-17.
   - Tested with a real mouse in kitty 0.45 and Ghostty 1.3 on Linux.
 - Not done: scrolling by dragging to the edge of the pane (the wheel works during a drag), and
   selecting a word with a double-click, which opens the LaTeX source.
-
-## Later, not planned yet
-
-- Two-page layout.
-- A hook in the dotfiles (Brewfile entry, opener for PDF links agents print).
